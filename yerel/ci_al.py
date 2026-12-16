@@ -8,7 +8,8 @@ os.makedirs(klasor, exist_ok=True)
 ad = None; tur = None; parca = []; sha = None
 for satir in open(gunluk, encoding='utf-8', errors='replace'):
     # GitHub günlük satırları: "<iş>\t<adım>\t<zaman> <metin>" ya da "<zaman> <metin>"
-    metin = satir.rstrip('\n').split('\t')[-1]
+    # GitHub günlüğünün bazı satırlarında (parçaların başında) zaman damgasından önce BOM (U+FEFF) var.
+    metin = satir.rstrip('\n').split('\t')[-1].lstrip('\ufeff')
     metin = re.sub(r'^\d{4}-\d\d-\d\dT[\d:.]+Z ', '', metin)
     if metin.startswith('RESIM-BASLA ') or metin.startswith('EXE-BASLA '):
         p = metin.split()

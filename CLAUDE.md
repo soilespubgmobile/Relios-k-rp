@@ -48,15 +48,31 @@ Bu oturum (16 Aralık 16:09'dan) önceki devir notunun 1-4. maddelerini yaptı. 
   yerine konur), pencere ve günlükte "Video açıldı" beklenir, bellek ve boşta işlemci (10 sn, sınır 8 sn) yazılır, `CloseMainWindow` →
   10 sn içinde kod 0; motor süreci ve "Relios Kirp" kalmaz; günlükte "açıldı" var, " HATA " yok.
 
-**Yapılacaklar (sırayla):**
-1. Bu commit'in koşusuna bak (`gh run list -R soilespubgmobile/Relios-k-rp`): düşen varsa `HATA |` satırları; açılış adımında `SONUC`.
-2. Bağımsız ses denetiminin ölçüm kusurları (program değil): gürültülü AAC (PNS) ve AC-3 her çözmede biraz farklı. `yerel/zor-videolar.sh`'de
-   AAC'yi `-aac_pns 0` ile üret, ya da bu kodeklerde örnek yerine paketleri karşılaştır.
-3. Ekran görüntülerine bak: iş günlüğünü indir (`gh run view --job <id> -R soilespubgmobile/Relios-k-rp --log > g.log`), sonra
-   `python3 yerel/ci_al.py g.log <klasör>` (resimler win11 işinde, exe win10 işinde; exe'nin SHA-256'sını da denetler).
-4. Hepsi yeşilse kullanıcıya exe'yi ver (win10 işinin günlüğünden çıkan `Relios Kırp.exe`; SHA-256'sını yaz) ve **main + sürüm yayını için
-   onayını sor** (onaysız yapma).
-5. Relios Ara: kullanıcının 16:25 isteği (her açılışta "sıfırdan arıyor"); ayrıntı Ara'nın notunda.
+**Sonuçlar (16:50):**
+- 45b7efc: CI 49808103043 iki Windows'ta yeşil: birim 102, motor 50, kesim 270, **pencere 63** (yeni 20 denetimin hepsi: 2b, 7b
+  "sınırda: ilk adım dosyanın okunmamış kısmını bekliyor", 10 "parça doğrulanırken kapatıldı (kapatıldığı an: Doğrulanıyor)", "kapanınca
+  motor süreci kalmadı"). Açılış denetimi: pencere 481-715 ms (motor yerine konarak), video 714-1151 ms, bellek 60 MB, boşta 10 sn'de
+  işlemci 0 sn, kapanış 35-39 ms (kod 0), motor süreci yok, günlük temiz. Ekran görüntüleri (01-07) incelendi: düzgün.
+- **Exe kullanıcıya verildi** (16:55): `Relios Kırp.exe`, 31.324.160 bayt, SHA-256 `b8974e5a4605c052c118f24518b32a65a137d4a2d5f1ac91e9b7990ac3c7f713`.
+  **main + 1.0.0 yayını için onayı soruldu; yanıt bekleniyor (onaysız yapma).**
+- `yerel/ci_al.py` hatası düzeltildi (iki depoda): GitHub günlüğünün bazı satırlarında zaman damgasından önce BOM (U+FEFF) var; araç o
+  satırları atlıyordu (bu koşunun exe'sinde 20 satır = 60.000 karakter eksikti, SHA denetimi yakaladı). Önceki Ara exe'si yeniden çıkarılıp
+  denetlendi: aynı (85bd044f…).
+- **Ses ölçümü (eski 2. madde) yapıldı:** `yerel/zor-videolar.sh`'de gürültülü AAC'ler `-aac_pns 0` ile (g1, g2, h1, i1, j1, o1, t1), AC-3
+  (n1) tonlu sesle üretiliyor. Yerelde zor set: **61 hatadan 3'e** (187 / 190). Kalanlar: `a_h264_bf3.mov yok` (dosya o klasörde değil) ve
+  n1'in sona kadar kesilen iki parçası: **gerçek ama çok küçük bir kusur, açıklandı:** asıl dosyada AC-3 sesin sonundaki 32 örneklik
+  (0,67 ms) kodlayıcı dolgusu düzenleme listesiyle (süre 383.712, son paket 383.744'te biter) kırpılmış; sona kadar kesince program son paketi
+  olduğu gibi kopyalıyor ama bu kırpma taşınmıyor: parçanın sesi aslından 32 örnek uzun (çözülmüş dolgu; duyulmaz; paketler aslıyla aynı,
+  programın doğrulaması geçiyor). AAC'de (FFmpeg) kırpma son paketin süresinde tutulduğu için sorun yok (CI'daki kesimler bunu doğruluyor).
+  Önceki notta "sona yakın örneklerdeki 0,13'lük fark ayrıca açıklanmadı" denen buydu (gürültülü seste dolgu daha büyük çıkıyordu).
+  **Olası düzeltme (yapılmadı):** sona kadar kesimde, aslının ses izi düzenleme listesiyle bitiyorsa (izin sunum sonu < son paketin sonu)
+  son ses paketinin süresi motorun `setts` süzgeciyle kısaltılır (`-bsf:a:i setts=duration=...`; motorda var). Önce Linux motoruyla
+  denenmeli (`yerel/dene.sh kesim /home/claude/calisma/zor`: n1 geçmeli), CI'daki 270 kesim de geçmeli. Kullanıcıya önerildi (1.0.1).
+
+**Yapılacaklar:**
+1. Kullanıcının yayın onayı: onay gelirse `surum-1.0.0` → `main` ve 1.0.0 sürümü (exe ekli). Gelmezse bekle.
+2. Kullanıcı isterse AC-3 sonundaki 32 örnek (yukarıda).
+3. Relios Ara: Ara'nın notu (bu oturumda 92d32eb yüklendi: durum yazısı ve seçim düzeltmesi).
 
 **Kullanıcının bu oturumdaki mesajları:** 16:10 "Relios Ara'yı masaüstü sağ tık menüsüne ekleyebilir miyiz" → yapılabileceği, ama Windows 11'de
 "Daha fazla seçenek göster"in altında kalacağı söylendi → 16:12 "boşver", "iptal": **ekleme.** 16:25 "Relios Ara'yı ne zaman açsam daha önce
