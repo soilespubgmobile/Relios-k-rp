@@ -29,6 +29,10 @@ BOL
 $F -f lavfi -i "$(V 640x360 60 20)" -f lavfi -i "$(A 20)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 3 -b_strategy 2 -g 120 -keyint_min 120 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 160k a_h264_bf3.mov
 $F -f lavfi -i "$(V 640x360 30 20)" -f lavfi -i "$(A 20)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 0 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart b_h264_bf0.mp4
 $F -f lavfi -i "$(V 640x360 30 20)" -f lavfi -i "$(A 20)" -map 0 -map 1 -c:v libx265 -preset fast -x265-params "keyint=60:min-keyint=60:open-gop=1:bframes=4:log-level=error" -tag:v hvc1 -pix_fmt yuv420p -c:a aac -b:a 128k c_hevc_opengop.mp4
+# Açık GOP'lu H.264 (bazı kodlayıcılar ve TV kayıtları): anahtar karenin ardından ondan önce gösterilen kareler gelir; çözücü anahtar kareden
+# başlayınca zararsız "mmco" uyarısı yazar. Başlangıç işaretli (MP4) ve işaretsiz (TS) kap.
+$F -f lavfi -i "$(V 640x360 25 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 3 -g 50 -keyint_min 50 -sc_threshold 0 -x264-params open-gop=1 -pix_fmt yuv420p -c:a aac -aac_pns 0 -b:a 128k c2_h264_acikgop.ts
+$F -f lavfi -i "$(V 640x360 25 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 3 -g 50 -keyint_min 50 -sc_threshold 0 -x264-params open-gop=1 -pix_fmt yuv420p -c:a aac -aac_pns 0 -b:a 128k c3_h264_acikgop.mp4
 $F -f lavfi -i "$(V 640x360 30 20)" -f lavfi -i "$(A 20)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a libopus -b:a 96k d_h264_opus.mkv
 $F -f lavfi -i "$(V 640x360 60 20)" -f lavfi -i "$(A 20)" -map 0 -map 1 -vf "select='not(between(t,4,6)*mod(n,3))'" -fps_mode vfr -c:v libx264 -preset veryfast -bf 2 -g 90 -pix_fmt yuv420p -c:a aac -b:a 128k e_vfr.mp4
 $F -f lavfi -i "$(V 640x360 30 20)" -f lavfi -i "$(A 20)" -f lavfi -i "anoisesrc=c=pink:r=48000:d=20:a=0.2" -f lavfi -i "sine=f=880:r=48000:d=20" -i bolumler.txt -map 0 -map 1 -map 2 -map 3 -map_chapters 4 -c:v libx264 -preset veryfast -bf 2 -g 60 -pix_fmt yuv420p -c:a aac -b:a 128k -metadata:s:a:0 title=Masaustu -metadata:s:a:1 title=Mikrofon -metadata:s:a:2 title=Muzik f_cok_ses.mov

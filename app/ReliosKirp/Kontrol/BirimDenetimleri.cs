@@ -135,12 +135,27 @@ internal static class BirimDenetimleri
     {
         Paket P(long pts, string o) => new(pts, pts, false, o.PadRight(32, '0'));
         var kaynak = new List<Paket> { P(0, "a"), P(1, "b"), P(2, "c"), P(3, "d"), P(4, "e") };
-        var (sayi, ilk, sira) = Dogrulama.Karsilastir(new List<Paket> { P(0, "b"), P(1, "c"), P(2, "d") }, kaynak, "görüntü");
+        var (sayi, ilk, sira, _) = Dogrulama.Karsilastir(new List<Paket> { P(0, "b"), P(1, "c"), P(2, "d") }, kaynak, "görüntü");
         r.Dogru(sayi == 3 && ilk == 1 && sira == 1, "paketler aslındaki ardışık paketlerle eşleşiyor");
         Hatali(r, () => Dogrulama.Karsilastir(new List<Paket> { P(0, "b"), P(1, "d") }, kaynak, "görüntü"), "atlanan paket yakalanıyor");
         Hatali(r, () => Dogrulama.Karsilastir(new List<Paket> { P(0, "b"), P(1, "x") }, kaynak, "görüntü"), "değişmiş paket yakalanıyor");
         Hatali(r, () => Dogrulama.Karsilastir(new List<Paket> { P(0, "c"), P(1, "d") }, kaynak, "görüntü", sonaKadar: true), "sona kadar gitmeyen yakalanıyor");
         Hatali(r, () => Dogrulama.Karsilastir(new List<Paket>(), kaynak, "görüntü"), "boş çıktı yakalanıyor");
+
+        // Açık GOP: anahtar kare (100) ile ondan önce gösterilen, ondan sonra gelen kareler (90, 95). Kesim onları bırakır; doğrulama
+        // yalnızca onları atlar. Başka hiçbir eksik paket (anahtar kare, ondan sonra gösterilen kare) atlanmaz.
+        Paket K(long pts, string o, bool anahtar = false) => new(pts, pts, anahtar, o.PadRight(32, '0'));
+        var acik = new List<Paket> { K(60, "o"), K(100, "k", true), K(90, "b1"), K(95, "b2"), K(130, "p"), K(110, "x"), K(120, "y"), K(140, "z") };
+        var (asay, ailk, asira, ayer) = Dogrulama.Karsilastir(new List<Paket> { K(0, "k", true), K(1, "p"), K(2, "x"), K(3, "y") }, acik, "görüntü", oncesiBirakilan: 100);
+        r.Dogru(asay == 4 && ailk == 100 && asira == 1 && ayer.SequenceEqual(new[] { 1, 4, 5, 6 }), "açık GOP: başlangıçtan önce gösterilen kareler atlanarak eşleşiyor");
+        Hatali(r, () => Dogrulama.Karsilastir(new List<Paket> { K(0, "k", true), K(1, "p") }, acik, "görüntü"), "açık GOP: atlama yalnızca istenince");
+        Hatali(r, () => Dogrulama.Karsilastir(new List<Paket> { K(0, "k", true), K(1, "x") }, acik, "görüntü", oncesiBirakilan: 100), "açık GOP: sonra gösterilen eksik kare yakalanıyor");
+        Hatali(r, () => Dogrulama.Karsilastir(new List<Paket> { K(0, "k", true), K(1, "b1"), K(2, "p") }, acik, "görüntü", oncesiBirakilan: 100), "açık GOP: bırakılması gereken kare kalmışsa yakalanıyor");
+        Dogrulama.IstenenlerVarMi(acik, ayer, new KesimPlani { AnahtarDamga = 100, BasDamga = 100, BitDamga = 125 });
+        r.Dogru(true, "açık GOP: atlanan kareler istenen aralıkta sayılmıyor");
+        Hatali(r, () => Dogrulama.IstenenlerVarMi(acik, ayer, new KesimPlani { AnahtarDamga = 100, BasDamga = 100, BitDamga = 145 }), "açık GOP: istenip kaydedilmeyen kare yakalanıyor");
+        r.Dogru(Dogrulama.ZararsizUyari("[h264 @ 0000020] mmco: unref short failure") && !Dogrulama.ZararsizUyari("[h264 @ 0000020] Missing reference picture"),
+            "çözmede yalnızca açık GOP'un zararsız uyarısı göz ardı ediliyor");
         // İstenen karelerin hepsi parçada mı (B-kareli sıra: 0 30 10 20 | 60 40 50; istenen 30-59 arası).
         var sirali = new[] { 0L, 30, 10, 20, 60, 40, 50, 90, 70, 80 }.Select(x => new Paket(x, x, x == 0)).ToList();
         var istek = new KesimPlani { BasDamga = 30, BitDamga = 60 };

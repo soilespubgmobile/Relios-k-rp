@@ -277,6 +277,18 @@ jobs:
             if (Select-String -Path $gunluk -Pattern ' HATA ' -Encoding utf8 -Quiet) { 'HATA: günlükte hata var'; $hata++ }
           } else { 'HATA: günlük yazılmadı'; $hata++ }
 
+          # Aynı anda iki kopya, ilk açılış (Gezgin'de iki video seçip "Birlikte aç"): ikisi de açılmalı (motoru sırayla yerine koyarlar).
+          Remove-Item $kok -Recurse -Force -ErrorAction SilentlyContinue
+          $iki = @(1, 2) | ForEach-Object { $q = Start-Process $exe -ArgumentList ('"' + $video + '"') -PassThru; $null = $q.Handle; $q }
+          $saat2 = [Diagnostics.Stopwatch]::StartNew()
+          while (@($iki | Where-Object { $_.Refresh(); -not $_.HasExited -and $_.MainWindowTitle -eq $ad }).Count -lt 2 -and @($iki | Where-Object HasExited).Count -eq 0 -and $saat2.Elapsed.TotalSeconds -lt 90) { Start-Sleep -Milliseconds 200 }
+          $acik = @($iki | Where-Object { $_.Refresh(); -not $_.HasExited -and $_.MainWindowTitle -eq $ad }).Count
+          if ($acik -eq 2) { "Aynı anda iki kopya (ilk açılış): ikisi de $([int]$saat2.Elapsed.TotalMilliseconds) ms içinde açıldı" }
+          else { "HATA: aynı anda açılan iki kopyadan $acik tanesi açıldı (pencereler: $(($iki | ForEach-Object { $_.Refresh(); $_.MainWindowTitle }) -join ' | '))"; $hata++ }
+          foreach ($q in $iki) { if (-not $q.HasExited) { $q.CloseMainWindow() | Out-Null; if (-not $q.WaitForExit(10000)) { try { $q.Kill() } catch { } } } }
+          foreach ($q in $iki) { if ($q.HasExited -and $q.ExitCode -ne 0) { "HATA: kopyanın çıkış kodu $($q.ExitCode)"; $hata++ } }
+          if ((Test-Path $gunluk) -and (Select-String -Path $gunluk -Pattern ' HATA ' -Encoding utf8 -Quiet)) { Get-Content $gunluk -Encoding utf8 | ForEach-Object { "GÜNLÜK 2 | $_" }; 'HATA: iki kopyanın günlüğünde hata var'; $hata++ }
+
           Remove-Item $kok -Recurse -Force -ErrorAction SilentlyContinue
           if ($hata -gt 0) { "SONUC: $hata hata"; exit 1 }
           'SONUC: açılış denetimi tamam'

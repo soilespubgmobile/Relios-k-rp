@@ -55,82 +55,157 @@ internal static class Motor
                 return;
             }
 
-            var asm = typeof(Motor).Assembly;
-            var ffmpegOzet = KaynakOzeti(asm, "motor/ffmpeg.exe");
-            var ffprobeOzet = KaynakOzeti(asm, "motor/ffprobe.exe");
-            var kok = Path.Combine(Klasorler.Kok, "motor");
-            var klasor = Path.Combine(kok, ffmpegOzet.Substring(0, 16));
-            Directory.CreateDirectory(klasor);
-            var ffmpeg = Path.Combine(klasor, "ffmpeg.exe");
-            var ffprobe = Path.Combine(klasor, "ffprobe.exe");
-            Ac(asm, "motor/ffmpeg.exe", ffmpeg, ffmpegOzet);
-            Ac(asm, "motor/ffprobe.exe", ffprobe, ffprobeOzet);
-
-            var lisans = Path.Combine(klasor, "lisanslar");
-            Directory.CreateDirectory(lisans);
-            foreach (var ad in asm.GetManifestResourceNames().Where(a => a.StartsWith("lisans/", StringComparison.Ordinal)))
+            // Aynı anda açılan kopyalar (Gezgin'de birden çok video seçip "Birlikte aç") motoru aynı yere birlikte açmaya çalışmasın:
+            // sırayla. Beklenen kopya bitirince öteki onun açtığını doğrulayıp kullanır. Kilit alınamazsa da (60 sn) devam edilir.
+            using var sira = new Mutex(false, @"Local\ReliosKirp.Motor");
+            var alindi = false;
+            try
             {
-                var hedef = Path.Combine(lisans, ad.Substring("lisans/".Length));
+                try
+                {
+                    alindi = sira.WaitOne(TimeSpan.FromSeconds(60));
+                }
+                catch (AbandonedMutexException)
+                {
+                    alindi = true; // öteki kopya kapanmış; kilit artık bizim
+                }
+
+                HazirlaIc();
+            }
+            finally
+            {
+                if (alindi)
+                {
+                    sira.ReleaseMutex();
+                }
+            }
+        }
+    }
+
+    private static void HazirlaIc()
+    {
+        var asm = typeof(Motor).Assembly;
+        var ffmpegOzet = KaynakOzeti(asm, "motor/ffmpeg.exe");
+        var ffprobeOzet = KaynakOzeti(asm, "motor/ffprobe.exe");
+        var kok = Path.Combine(Klasorler.Kok, "motor");
+        var klasor = Path.Combine(kok, ffmpegOzet.Substring(0, 16));
+        Directory.CreateDirectory(klasor);
+        var ffmpeg = Path.Combine(klasor, "ffmpeg.exe");
+        var ffprobe = Path.Combine(klasor, "ffprobe.exe");
+        Ac(asm, "motor/ffmpeg.exe", ffmpeg, ffmpegOzet);
+        Ac(asm, "motor/ffprobe.exe", ffprobe, ffprobeOzet);
+
+        var lisans = Path.Combine(klasor, "lisanslar");
+        Directory.CreateDirectory(lisans);
+        foreach (var ad in asm.GetManifestResourceNames().Where(a => a.StartsWith("lisans/", StringComparison.Ordinal)))
+        {
+            var hedef = Path.Combine(lisans, ad.Substring("lisans/".Length));
+            try
+            {
                 if (!File.Exists(hedef))
                 {
                     using var k = asm.GetManifestResourceStream(ad)!;
-                    using var f = File.Create(hedef);
+                    using var f = new FileStream(hedef, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                     k.CopyTo(f);
                 }
             }
-
-            // Eski sürümlerin motor klasörleri (en iyi çabayla) silinir.
-            foreach (var d in Directory.GetDirectories(kok))
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                if (!string.Equals(Path.GetFileName(d), Path.GetFileName(klasor), StringComparison.OrdinalIgnoreCase))
+                // lisans metinleri bilgi içindir; yazılamazsa (öbür kopya yazıyor) motor yine çalışır
+            }
+        }
+
+        // Eski sürümlerin motor klasörleri (en iyi çabayla) silinir.
+        foreach (var d in Directory.GetDirectories(kok))
+        {
+            if (!string.Equals(Path.GetFileName(d), Path.GetFileName(klasor), StringComparison.OrdinalIgnoreCase))
+            {
+                try
                 {
-                    try
-                    {
-                        Directory.Delete(d, true);
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    {
-                        // kullanımdaysa sonraki açılışta
-                    }
+                    Directory.Delete(d, true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // kullanımdaysa sonraki açılışta
                 }
             }
-
-            Klasor = klasor;
-            _ffmpeg = ffmpeg;
-            _ffprobe = ffprobe;
-            Gunluk.Yaz("Motor hazır: " + klasor);
         }
+
+        Klasor = klasor;
+        _ffmpeg = ffmpeg;
+        _ffprobe = ffprobe;
+        Gunluk.Yaz("Motor hazır: " + klasor);
     }
 
     private static void Ac(System.Reflection.Assembly asm, string kaynak, string hedef, string ozet)
     {
-        for (var deneme = 0; deneme < 2; deneme++)
+        IOException? sonHata = null;
+        for (var deneme = 0; deneme < 4; deneme++)
         {
-            if (File.Exists(hedef))
+            if (deneme > 0)
             {
-                var fs = new FileStream(hedef, FileMode.Open, FileAccess.Read, FileShare.Read);
-                if (Ozet(fs) == ozet)
+                Thread.Sleep(300 * deneme); // virüs tarayıcısı ya da öbür kopya dosyayı kısa süre tutuyor olabilir
+            }
+
+            string? gecici = null;
+            try
+            {
+                if (File.Exists(hedef))
                 {
-                    AcikDosyalar.Add(fs); // program açıkken değiştirilemesin
-                    return;
+                    var fs = new FileStream(hedef, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    var tutuldu = false;
+                    try
+                    {
+                        if (Ozet(fs) == ozet)
+                        {
+                            AcikDosyalar.Add(fs); // program açıkken değiştirilemesin
+                            tutuldu = true;
+                            return;
+                        }
+                    }
+                    finally
+                    {
+                        if (!tutuldu)
+                        {
+                            fs.Dispose();
+                        }
+                    }
+
+                    File.Delete(hedef);
                 }
 
-                fs.Dispose();
-                File.Delete(hedef);
-            }
+                gecici = hedef + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".yeni";
+                using (var k = asm.GetManifestResourceStream(kaynak) ?? throw new MotorHatasi("Programın içinde motor yok: " + kaynak))
+                using (var f = new FileStream(gecici, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    k.CopyTo(f);
+                    f.Flush(true);
+                }
 
-            var gecici = hedef + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".yeni";
-            using (var k = asm.GetManifestResourceStream(kaynak) ?? throw new MotorHatasi("Programın içinde motor yok: " + kaynak))
-            using (var f = new FileStream(gecici, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                File.Move(gecici, hedef); // yerinde varsa (öbür kopya koydu) hata verir: sonraki turda o doğrulanır
+                gecici = null;
+            }
+            catch (IOException ex)
             {
-                k.CopyTo(f);
-                f.Flush(true);
+                sonHata = ex;
             }
-
-            File.Move(gecici, hedef);
+            finally
+            {
+                if (gecici is not null)
+                {
+                    try
+                    {
+                        File.Delete(gecici);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // en iyi çabayla
+                    }
+                }
+            }
         }
 
-        throw new MotorHatasi("Motor doğrulanamadı (" + Path.GetFileName(hedef) + ").");
+        throw new MotorHatasi("Motor doğrulanamadı (" + Path.GetFileName(hedef) + ")" + (sonHata is null ? "." : ": " + sonHata.Message));
     }
 
     private static string KaynakOzeti(System.Reflection.Assembly asm, string kaynak)

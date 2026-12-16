@@ -14,6 +14,28 @@ Kullanıcıyla her zaman Türkçe konuş. Kısa ve doğrudan ol. Depo herkese a�
 - 16 Aralık 15:13: "şuana kadar ne yaptıysan GitHub'a yükle, yaptığın her şeyi detaylıca yaz, başka Claude'a geçeceğim". Bu notun
   ve aşağıdaki değişikliklerin yüklenmesi bu istekle yapıldı. Yayın ya da main onayı verilmedi.
 
+## Kapsamlı inceleme (16 Aralık 2026, 18:30-): kullanıcı "hata var mı kapsamlı incele" dedi
+Yayın onayı gelmedi (sorulmuştu); onun yerine bu istek geldi. Kırp ve Ara baştan incelendi, yerelde denendi. **Bu commit'te (yerel: tip
+denetimi, birim 83 / 83, kesim CI seti 270 / 270, zor set 187 / 190 (bilinen 3), açık GOP seti tamam; GitHub sonucu GÖRÜLMEDİ):**
+- **Açık GOP'lu H.264 (gerçek hata, CI'da yoktu):** anahtar karesi önceki GOP'a başvuran videolarda (bazı kodlayıcılar, TV kayıtları)
+  neredeyse her parça "Doğrulanamadı" çıkıyordu (yerelde 42 kesimden 26'sı): çözücü anahtar kareden başlayınca zararsız "mmco: unref
+  short failure" yazıyor, çözme denetimi bunu hata sayıyordu. Ayrıca TS / MKV'de anahtar kareden sonra gelip ondan önce gösterilen kareler
+  (önceki GOP'a başvurur, çözülemez) parçanın başında kalıyordu; bir kesimde de bu yüzden "ses başında eksik" çıkıyordu.
+  Şimdi: kesim bu kareleri bırakır (`Kesim.Argumanlar`: anahtar olmayan ve zamanı başlangıç anahtar karesinden önce olan paketler,
+  `noise=drop=(1-key)*lt(zaman, anahtar-1ms)`; MOV / MP4'te de, öbür kaplarda başlangıç süzgecinin içinde). Kapalı GOP'ta böyle kare yok,
+  hiçbir şey değişmez (CI seti 270 / 270 aynı). Doğrulama bırakılanları bilir (`Dogrulama.Karsilastir(..., oncesiBirakilan)` her paketin
+  aslındaki yerini döndürür; `ZamanlariKarsilastir` / `IstenenlerVarMi` bu yerlerle) ve yalnızca o uyarıyı göz ardı eder (`ZararsizUyari`).
+  HEVC'nin açık GOP'u (CRA / RASL) ve MPEG-2 zaten sorunsuzdu. CI deneme setine `c2_h264_acikgop.ts`, `c3_h264_acikgop.mp4` eklendi.
+- **Aynı anda açılan iki kopya (gerçek hata):** Gezgin'de iki video seçip "Birlikte aç" denince (ilk açılışta ya da yeni sürümde) iki kopya
+  motoru aynı yere birlikte açmaya çalışıyor, birinin `File.Move`'u düşüp "Relios Kırp açılamadı" çıkıyordu. Şimdi motor
+  `Local\ReliosKirp.Motor` kilidiyle sırayla açılır; dosya o an tutuluyorsa 4 kez denenir; lisans metinleri yazılamazsa geçilir.
+  İş akışının açılış denetimine "aynı anda iki kopya (ilk açılış)" eklendi.
+- Yarım dosya artıkları: kesilen dosya yerine konamazsa (ör. çok uzun yol) `.part` dosyası artık silinir; aynı süreç numarasını almış eski
+  bir kopyadan kalan `.part` dosyası motor başlamadan silinir (motor `-n` ile üzerine yazmadığı için kesim düşerdi).
+- İncelenip sorun bulunmayanlar: kesim planı, temiz bitiş, süreç yönetimi (iş nesnesi, iptal), kayıt akışı (durdurma, kapatma, disk yeri),
+  açma akışı, parça listesi, ayarlar, günlük (1 MB'da döner).
+- Bilinen, düzeltilmeyen: AC-3'ün sonundaki 32 örnek (aşağıda; kullanıcıya 1.0.1 için önerildi).
+
 ## DEVİR (16 Aralık 2026, 16:40): yeni oturum önce bunu, sonra Relios-Ara'nın CLAUDE.md'sini oku
 Bu oturum (16 Aralık 16:09'dan) önceki devir notunun 1-4. maddelerini yaptı. Kullanıcıya verilen son söz: Kırp kayıpsız ve hızlı kesiyor
 (MOV/MP4 tam kareden, öbür kaplar önceki anahtar kareden başlar; sonda 0-3 fazla kare olabilir, eksik kare olmaz).

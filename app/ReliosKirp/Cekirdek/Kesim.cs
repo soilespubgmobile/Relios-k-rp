@@ -269,6 +269,12 @@ internal static class Kesim
         }
 
         arg.AddRange(new[] { "-c", "copy", "-map_metadata", "0", "-map_chapters", "0", "-max_muxing_queue_size", "9999" });
+
+        // Açık GOP: başlangıçtaki anahtar kareden sonra gelip ondan önce gösterilen kareler önceki kareleri gerektirir; onlar parçada
+        // olmadığı için çözülemezler (başlangıç işareti olmayan kapta parçanın başında bozuk görünürler). Zaten başlangıçtan önce
+        // gösterildikleri için bırakılırlar. Kapalı GOP'ta böyle kare yoktur (hiçbir şey bırakılmaz). Doğrulama bunu bilir.
+        var anahtarUs = v.Tb.MikroAsagi(p.AnahtarDamga) - v.Tb.MikroAsagi(p.BasDamga);
+        var oncekiler = "(1-key)*lt(" + Zaman + "\\," + Arguman.Mikro(anahtarUs - 1000) + ")";
         for (var i = 0; i < p.SesEsikUs.Length; i++)
         {
             // Yalnızca eşikten önceki paketleri eler; kalan paketlerin verisine dokunmaz (doğrulamada MD5 ile denetlenir).
@@ -276,12 +282,16 @@ internal static class Kesim
             arg.Add("noise=drop=lt(" + Zaman + "\\," + Arguman.Mikro(p.SesEsikUs[i]) + ")");
         }
 
-        if (!v.TamBaslangic)
+        if (v.TamBaslangic)
+        {
+            arg.AddRange(new[] { "-bsf:v", "noise=drop=" + oncekiler });
+        }
+        else
         {
             // Başlangıç işareti olmayan kap: motor konuma giderken daha önceki bir anahtar kareye inebilir. Görüntü tam planlanan
-            // anahtar karede başlar (ondan sonra gelen her paket alınır), ses ve altyazı da o andan itibaren.
-            var k = v.Tb.MikroAsagi(p.AnahtarDamga) - v.Tb.MikroAsagi(p.BasDamga);
-            arg.AddRange(new[] { "-bsf:v", "noise=drop=if(ld(0)\\,0\\,if(key*gte(" + Zaman + "\\," + Arguman.Mikro(k - 2000) + ")\\,0*st(0\\,1)\\,1))" });
+            // anahtar karede başlar (ondan sonra gelen paketler alınır; yukarıdaki açık GOP kareleri hariç), ses ve altyazı da o andan.
+            var k = anahtarUs;
+            arg.AddRange(new[] { "-bsf:v", "noise=drop=if(ld(0)\\," + oncekiler + "\\,if(key*gte(" + Zaman + "\\," + Arguman.Mikro(k - 2000) + ")\\,0*st(0\\,1)\\,1))" });
             for (var i = 0; i < v.Sesler.Count; i++)
             {
                 var iz = i.ToString(CultureInfo.InvariantCulture);
@@ -327,6 +337,8 @@ internal static class Kesim
     public static async Task<KesimSonucu> KesAsync(Video v, KesimPlani p, string hedef, IProgress<double>? ilerleme, CancellationToken iptal)
     {
         var gecici = Cikti.GeciciAd(hedef);
+        // Adında bu sürecin numarası var: varsa, aynı numarayı almış eski bir kopyanın yarıda kalmış dosyasıdır (motor üzerine yazmaz).
+        Cikti.Sil(gecici);
         var toplamUs = p.SonaKadar ? (long)((v.Saniye(v.SonDamga) - v.Saniye(p.BasDamga)) * 1_000_000) : p.SureUs!.Value;
         var saat = System.Diagnostics.Stopwatch.StartNew();
         Gunluk.Yaz("Kesim: " + v.Yol + " -> " + hedef + " | konum " + Arguman.Mikro(p.SeekUs) + ", kaydırma " + Arguman.Mikro(p.OffsetUs) +
@@ -380,7 +392,17 @@ internal static class Kesim
             Gunluk.Yaz("Kesim notu: " + (r.Hata.Length > 1500 ? r.Hata.Substring(0, 1500) + "…" : r.Hata));
         }
 
-        var son = Cikti.Yerlestir(gecici, hedef);
+        string son;
+        try
+        {
+            son = Cikti.Yerlestir(gecici, hedef);
+        }
+        catch
+        {
+            Cikti.Sil(gecici); // yerine konamadıysa yarım dosya geride kalmasın
+            throw;
+        }
+
         ilerleme?.Report(1);
         return new KesimSonucu { Yol = son, Boyut = new FileInfo(son).Length, Sure = saat.Elapsed, Plan = p };
     }
@@ -442,7 +464,8 @@ internal static class Cikti
 
     public static string GeciciAd(string hedef)
     {
-        var id = System.Diagnostics.Process.GetCurrentProcess().Id.ToString("x", CultureInfo.InvariantCulture);
+        using var bu = System.Diagnostics.Process.GetCurrentProcess();
+        var id = bu.Id.ToString("x", CultureInfo.InvariantCulture);
         return Path.Combine(Path.GetDirectoryName(hedef) ?? "", Path.GetFileNameWithoutExtension(hedef) + "." + id + ".part" + Path.GetExtension(hedef));
     }
 
