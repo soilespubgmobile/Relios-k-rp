@@ -65,12 +65,20 @@ make -j"$(nproc)" ffmpeg.exe ffprobe.exe
 "$HEDEF-strip" ffmpeg.exe ffprobe.exe
 cp ffmpeg.exe ffprobe.exe "$CIKTI/"
 
-# Ağ desteği gerçekten yok mu: yapılandırmada ağ protokolü / ağ kitaplığı bulunmamalı.
-if grep -E '^#define CONFIG_(NETWORK|TCP_PROTOCOL|UDP_PROTOCOL|HTTP_PROTOCOL|HTTPS_PROTOCOL|TLS_PROTOCOL|RTMP_PROTOCOL|RTP_PROTOCOL|SRT_PROTOCOL|FTP_PROTOCOL) 1' config.h; then
-  echo "HATA: motorda ağ desteği açık"; exit 1
+# Ağ desteği gerçekten yok mu: yapılandırmada ağ desteği ve ağ protokolü bulunmamalı. FFmpeg 5.1'den beri bileşenler
+# (protokoller dahil) config_components.h'de; ikisine birden bakılır.
+YAPILANDIRMA="$(cat config.h config_components.h 2>/dev/null)"
+if ! grep -qE '^#define CONFIG_NETWORK 0' <<<"$YAPILANDIRMA"; then
+  echo "HATA: CONFIG_NETWORK 0 bulunamadı"; exit 1
 fi
-echo "OK | motorda ağ desteği yok (CONFIG_NETWORK 0, ağ protokolleri derlenmedi)"
-grep -E '^#define CONFIG_(FILE|PIPE)_PROTOCOL 1' config.h
+if grep -E '^#define CONFIG_[A-Z0-9_]+_PROTOCOL 1' <<<"$YAPILANDIRMA" | grep -vE 'CONFIG_(FILE|PIPE)_PROTOCOL 1'; then
+  echo "HATA: motorda file ve pipe dışında protokol açık"; exit 1
+fi
+ACIK_PROTOKOL="$(grep -cE '^#define CONFIG_(FILE|PIPE)_PROTOCOL 1' <<<"$YAPILANDIRMA" || true)"
+if [ "$ACIK_PROTOKOL" != "2" ]; then
+  echo "HATA: file ve pipe protokolleri açık değil ($ACIK_PROTOKOL)"; exit 1
+fi
+echo "OK | motorda ağ desteği yok (CONFIG_NETWORK 0; açık protokoller yalnızca file ve pipe)"
 
 cp "$KOK/kaynak/ffmpeg/COPYING.LGPLv2.1" "$CIKTI/lisanslar/FFmpeg-COPYING.LGPLv2.1.txt"
 cp "$KOK/kaynak/ffmpeg/LICENSE.md" "$CIKTI/lisanslar/FFmpeg-LICENSE.md"

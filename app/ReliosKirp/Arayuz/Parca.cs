@@ -10,7 +10,7 @@ using ReliosKirp.Cekirdek;
 
 namespace ReliosKirp.Arayuz;
 
-/// <summary>Arayüzün ortak parçaları (Relios Restore'la aynı tasarım dili): yazı, simge, kart, düğme, başlık çubuğu, çerçeve.</summary>
+/// <summary>Arayüzün ortak parçaları (Relios tasarım dili): yazı, simge, kart, düğme, başlık çubuğu, çerçeve.</summary>
 internal static class Parca
 {
     // Segoe Fluent Icons (Windows 11) / Segoe MDL2 Assets (Windows 10): ikisinde de aynı kod noktaları.
@@ -245,7 +245,7 @@ internal static class Parca
         return dis;
     }
 
-    /// <summary>İnce başlık çubuğu (40 px): simge + "Relios Pass"; sağda küçült ve kapat.</summary>
+    /// <summary>İnce başlık çubuğu (40 px): simge + pencerenin adı; sağda küçült, büyüt ve kapat.</summary>
     public static Grid BaslikCubugu(Window w, bool kucult, bool buyut = false, UIElement? altBaslik = null)
     {
         var g = new Grid { Height = 40, Background = Brushes.Transparent };
@@ -295,7 +295,7 @@ internal static class Parca
     }
 }
 
-/// <summary>İçeriğini yuvarlak köşeye göre kırpan ızgara (Relios Restore'daki gibi; kırpma yerleşimde güncellenir).</summary>
+/// <summary>İçeriğini yuvarlak köşeye göre kırpan ızgara (kırpma yerleşimde güncellenir).</summary>
 internal sealed class KirpanIzgara : Grid
 {
     private Size _son;

@@ -68,7 +68,6 @@ internal sealed partial class AnaPencere : Window
     private long? _giris;
     private long? _cikis;
     private bool _cizimBagli;
-    private string? _sonKlasor;
 
     public AnaPencere(Ayarlar ayarlar)
     {
