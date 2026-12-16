@@ -10,7 +10,7 @@ internal sealed class SurecSonucu
 
     public string Cikti { get; set; } = "";
 
-    /// <summary>Hata çıktısının son satırları.</summary>
+    /// <summary>Hata çıktısının ilk 20 ve son 60 satırı.</summary>
     public string Hata { get; set; } = "";
 
     public bool Iptal { get; set; }
@@ -43,6 +43,7 @@ internal static class Surec
         };
         var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
         var sonuc = new SurecSonucu();
+        var ilkHatalar = new List<string>();
         var hataKuyrugu = new Queue<string>();
         var hataKilit = new object();
         p.ErrorDataReceived += (_, e) =>
@@ -54,6 +55,12 @@ internal static class Surec
 
             lock (hataKilit)
             {
+                if (ilkHatalar.Count < 20)
+                {
+                    ilkHatalar.Add(e.Data);
+                    return;
+                }
+
                 hataKuyrugu.Enqueue(e.Data);
                 while (hataKuyrugu.Count > 60)
                 {
@@ -138,15 +145,21 @@ internal static class Surec
         {
             if (!sonuc.Iptal)
             {
+                Oldur(p);
                 throw new MotorHatasi("Motorun çıktısı okunamadı: " + ex.Message);
             }
+        }
+        catch
+        {
+            Oldur(p); // okuyan taraf vazgeçtiyse motor arkada açık kalmaz
+            throw;
         }
 
         await Task.Run(() => p.WaitForExit()).ConfigureAwait(false);
         sonuc.Kod = p.ExitCode;
         lock (hataKilit)
         {
-            sonuc.Hata = string.Join("\n", hataKuyrugu);
+            sonuc.Hata = string.Join("\n", ilkHatalar.Concat(hataKuyrugu));
         }
 
         p.Dispose();
@@ -156,6 +169,26 @@ internal static class Surec
         }
 
         return sonuc;
+    }
+
+    private static void Oldur(Process p)
+    {
+        try
+        {
+            if (!p.HasExited)
+            {
+                p.Kill();
+                p.WaitForExit(5000);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException)
+        {
+            // zaten kapandı
+        }
+        finally
+        {
+            p.Dispose();
+        }
     }
 }
 

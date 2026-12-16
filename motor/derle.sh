@@ -42,10 +42,12 @@ DEMUX=mov,matroska,mpegts,mpegps,avi,flv,asf,mxf,wav,w64,aiff,mp3,aac,ac3,eac3,f
 MUX=mov,mp4,matroska,webm,mpegts,avi,nut,null,framemd5,framecrc,md5,rawvideo,pcm_s16le,pcm_f32le,wav
 DEC=h264,hevc,libdav1d,vp8,vp9,mpeg4,h263,mpeg1video,mpeg2video,prores,mjpeg,dnxhd,dvvideo,rawvideo,qtrle,v210,ffv1,utvideo,huffyuv,vc1,wmv3
 DEC=$DEC,aac,aac_latm,ac3,eac3,mp3,mp3float,mp2,mp2float,opus,vorbis,flac,alac,dca,truehd,wmav2
+# Eski dosyalar (WMV, OGV, FLV, DivX 3) da önizlenebilsin.
+DEC=$DEC,theora,wmv1,wmv2,msmpeg4v1,msmpeg4v2,msmpeg4v3,flv,vp6,vp6a,vp6f,wmav1,wmapro,adpcm_ms,adpcm_ima_wav
 DEC=$DEC,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_u8,pcm_s8,pcm_alaw,pcm_mulaw,pcm_bluray,pcm_dvd
 ENC=rawvideo,wrapped_avframe,pcm_s16le,pcm_f32le
 PARSE=h264,hevc,av1,vp8,vp9,mpeg4video,mpegvideo,mjpeg,h263,vc1,dnxhd,aac,aac_latm,ac3,mpegaudio,opus,vorbis,flac,dca
-BSF=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,extract_extradata,vp9_superframe,vp9_superframe_split,av1_frame_split,av1_frame_merge,dump_extradata,null,setts,mpeg4_unpack_bframes,pcm_rechunk
+BSF=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,extract_extradata,vp9_superframe,vp9_superframe_split,av1_frame_split,av1_frame_merge,dump_extradata,null,setts,mpeg4_unpack_bframes,pcm_rechunk,noise
 FILT=scale,format,fps,setpts,asetpts,aresample,aformat,null,anull,trim,atrim,select,aselect,transpose,hflip,vflip,rotate,pad,crop,copy
 
 mkdir -p "$KOK/ffmpeg-derle"

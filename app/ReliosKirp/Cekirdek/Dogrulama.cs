@@ -10,12 +10,16 @@ internal sealed class DogrulamaSonucu
 
     public int SesPaketi { get; set; }
 
+    /// <summary>Örnekleri karşılaştırılan (sıkıştırılmamış) ses izi sayısı.</summary>
+    public int PcmIzi { get; set; }
+
     public List<string> Ayrinti { get; } = new();
 }
 
 /// <summary>
-/// Kaydedilen parçanın denetimi: (1) her görüntü ve ses paketi aslıyla bayt bayt aynı mı (MD5), (2) ilk ve son kare aslındaki
-/// karelerle aynı mı (çözülerek), (3) baştaki ve sondaki birkaç saniye hatasız çözülüyor mu, (4) ses ilk karede başlıyor mu.
+/// Kaydedilen parçanın denetimi: (1) her görüntü ve ses paketi aslıyla bayt bayt aynı mı (MD5; sıkıştırılmamış seste her örnek),
+/// (2) her paketin zamanı aslıyla aynı kaydırmayla mı (görüntü ile ses birbirine göre kaymamış), (3) parça doğru karede başlayıp
+/// bitiyor, ses başı ve sonu eksiksiz mi, (4) baştaki ve sondaki birkaç saniye hatasız çözülüyor mu.
 /// </summary>
 internal static class Dogrulama
 {
@@ -28,10 +32,11 @@ internal static class Dogrulama
             s.Tamam = true;
             s.Ozet = "Doğrulandı: " + s.GoruntuPaketi.ToString("N0", CultureInfo.GetCultureInfo("tr-TR")) + " görüntü" +
                      (s.SesPaketi > 0 ? " ve " + s.SesPaketi.ToString("N0", CultureInfo.GetCultureInfo("tr-TR")) + " ses" : "") +
-                     " paketi aslıyla bayt bayt aynı; ilk ve son kare aslıyla aynı.";
+                     " paketi aslıyla bayt bayt aynı" + (s.PcmIzi > 0 ? "; sıkıştırılmamış ses örnek örnek aynı" : "") + "; ilk ve son kare aslıyla aynı.";
         }
-        catch (DogrulamaHatasi ex)
+        catch (Exception ex) when (ex is DogrulamaHatasi or VideoHatasi or MotorHatasi or IOException or UnauthorizedAccessException)
         {
+            // Doğrulama yapılamadıysa parça "doğrulandı" sayılmaz (nedeni kullanıcıya yazılır, dosya ayrı adla saklanır).
             s.Tamam = false;
             s.Ozet = ex.Message;
             s.Ayrinti.Add("HATA: " + ex.Message);
@@ -54,17 +59,15 @@ internal static class Dogrulama
             throw new DogrulamaHatasi("Kaydedilen dosya okunamadı: " + ex.Message);
         }
 
-        if (c.Sesler.Count != v.Sesler.Count)
-        {
-            throw new DogrulamaHatasi("Ses izi sayısı aslından farklı (" + c.Sesler.Count + " / " + v.Sesler.Count + ").");
-        }
+        var sesYeri = await SesleriEslestirAsync(v, p, c, iptal).ConfigureAwait(false);
 
         // 1) Görüntü paketleri: kaydedilenin hepsi, aslındaki aynı sıradaki paketlerle bayt bayt aynı. Motor işaretlenen yerden
         // önceki bir anahtar kareden başladığı için aslının okunan aralığı, ilk paket bulunana kadar geriye genişletilir.
-        var bit = p.SonaKadar ? double.PositiveInfinity : v.Saniye(p.GercekSon) + 2.5;
+        var bit = p.SonaKadar ? double.PositiveInfinity : v.Saniye(Math.Max(p.GercekSon, p.BitDamga)) + 2.5;
         var cg = await Inceleme.PaketOkuAsync(cikti, "V:0", null, true, iptal).ConfigureAwait(false);
         var (gsay, ilkPts, gsira, kg) = await AraliktaKarsilastirAsync(v, p, cg, bit, -1, "görüntü", iptal, p.SonaKadar).ConfigureAwait(false);
         s.GoruntuPaketi = gsay;
+        IstenenlerVarMi(kg, gsira, gsay, p);
         if (!v.TamBaslangic)
         {
             p.GercekBas = ilkPts; // başlangıç işareti olmayan kapta görünen ilk kare, kopyalamanın başladığı anahtar karedir
@@ -72,34 +75,50 @@ internal static class Dogrulama
 
         s.Ayrinti.Add("Görüntü: " + s.GoruntuPaketi + " paket aslıyla aynı.");
 
-        // 2) Ses paketleri (PCM'de paketler yeniden bölünebildiği için örnekler karşılaştırılır).
+        // 2) Zamanlar: kopyalanan her paketin zamanı aslındakiyle aynı kaydırmayla mı (MOV/MP4'te kaydırma tam işaretlenen karenin
+        //    zamanı: işaretlenen kare 0'a, öncesi eksiye düşer ve başlangıç işaretiyle gizlenir). Oynatıcının (motorun) gösterdiği
+        //    ilk karenin zamanı 0 mı; son karenin zamanı beklenen mi.
+        var tol = Math.Max(2e-6, 1.5 * Math.Max(c.Tb.Saniye(1), v.Tb.Saniye(1)));
+        var kayma = v.TamBaslangic ? v.Tb.Saniye(p.BasDamga) : v.Tb.Saniye(kg[gsira].Pts) - c.Tb.Saniye(cg[0].Pts);
+        ZamanlariKarsilastir(cg, c.Tb, kg, gsira, v.Tb, kayma, tol, "karelerin");
+
+        // 3) Ses: aynı denetim her izde (paketler + zamanlar + baş ve son). PCM'de paketleri kap yeniden bölebilir: örnekler karşılaştırılır.
         for (var i = 0; i < v.Sesler.Count; i++)
         {
-            if (v.Sesler[i].Kodek.StartsWith("pcm_", StringComparison.Ordinal))
+            var ne = "ses (" + (i + 1).ToString(CultureInfo.InvariantCulture) + ". iz)";
+            var yeri = sesYeri[i];
+            if (yeri < 0)
             {
+                s.Ayrinti.Add((i + 1).ToString(CultureInfo.InvariantCulture) + ". ses izinde bu aralıkta ses yok.");
                 continue;
             }
 
-            var cs = await Inceleme.PaketOkuAsync(cikti, "a:" + i.ToString(CultureInfo.InvariantCulture), null, true, iptal).ConfigureAwait(false);
+            if (v.Sesler[i].Pcm)
+            {
+                await PcmKarsilastirAsync(v, p, cikti, c, i, yeri, kayma, ne, iptal).ConfigureAwait(false);
+                s.PcmIzi++;
+                continue;
+            }
+
+            var cs = await Inceleme.PaketOkuAsync(cikti, "a:" + yeri.ToString(CultureInfo.InvariantCulture), null, true, iptal).ConfigureAwait(false);
             if (cs.Count == 0)
             {
-                continue; // çok kısa parçada ses paketi olmayabilir
+                if ((await SesPaketiVarAsync(v, p, i, iptal).ConfigureAwait(false)).Kesin)
+                {
+                    throw new DogrulamaHatasi("Kaydedilen dosyada " + ne + " yok.");
+                }
+
+                continue; // çok kısa parçada ya da aslında ses olmayan yerde paket olmayabilir
             }
 
-            s.SesPaketi += (await AraliktaKarsilastirAsync(v, p, cs, bit, i, "ses (" + (i + 1).ToString(CultureInfo.InvariantCulture) + ". iz)", iptal).ConfigureAwait(false)).Sayi;
+            var (say, _, sira, ks) = await AraliktaKarsilastirAsync(v, p, cs, bit, i, ne, iptal).ConfigureAwait(false);
+            s.SesPaketi += say;
+            SesiDenetle(v, p, i, c.Sesler[yeri].Tb, cs, ks, sira, kayma, c.Tb.Saniye(cg.Min(x => x.Pts)), ne);
         }
 
-        // 3) Zamanlar: kopyalanan her paketin zamanı aslındakiyle aynı kaydırmayla mı (MOV/MP4'te kaydırma tam işaretlenen karenin
-        //    zamanı: işaretlenen kare 0'a, öncesi eksiye düşer ve başlangıç işaretiyle gizlenir). Oynatıcının (motorun) gösterdiği
-        //    ilk karenin zamanı 0 mı; son karenin zamanı beklenen mi.
-        var tol = Math.Max(2e-6, 1.5 * Math.Max((double)c.Tb.Pay / c.Tb.Payda, (double)v.Tb.Pay / v.Tb.Payda));
-        var kayma = v.TamBaslangic ? v.Tb.Saniye(p.BasDamga) : v.Tb.Saniye(kg[gsira].Pts) - c.Tb.Saniye(cg[0].Pts);
-        for (var i = 0; i < cg.Count; i++)
+        if (v.Sesler.Count > 0)
         {
-            if (Math.Abs(c.Tb.Saniye(cg[i].Pts) + kayma - v.Tb.Saniye(kg[gsira + i].Pts)) > tol)
-            {
-                throw new DogrulamaHatasi("Kaydedilen karelerin zamanları aslındakilerle uyuşmuyor.");
-            }
+            s.Ayrinti.Add("Ses: " + v.Sesler.Count.ToString(CultureInfo.InvariantCulture) + " iz görüntüyle aynı hizada; başı ve sonu eksiksiz.");
         }
 
         var yariKare = 0.5 / (v.KareHizi > 0 ? v.KareHizi : 30);
@@ -135,24 +154,161 @@ internal static class Dogrulama
             await HatasizCozAsync(cikti, true, iptal).ConfigureAwait(false);
         }
         s.Ayrinti.Add("Baş ve son hatasız çözülüyor.");
+    }
 
-        // 5) Ses tam işaretlenen kareden başlıyor mu (başlangıç işaretli kapta): ilk 2 saniyenin örnekleri aslıyla aynı.
-        if (v.TamBaslangic && v.Sesler.Count > 0)
+    /// <summary>
+    /// Aslındaki her ses izinin parçadaki sırası. Aralığında hiç ses paketi olmayan iz (geç başlayan, erken biten ses) kaba yazılmaz:
+    /// onun yeri -1'dir, kalanlar sırasıyla eşleşir. Sesi olan bir iz parçada yoksa hata.
+    /// </summary>
+    private static async Task<int[]> SesleriEslestirAsync(Video v, KesimPlani p, Video c, CancellationToken iptal)
+    {
+        var n = v.Sesler.Count;
+        if (c.Sesler.Count == n)
         {
-            var sc = await SesOrnekleriAsync(cikti, null, iptal).ConfigureAwait(false);
-            var sk = await SesOrnekleriAsync(v.Yol, Konum(v, p.BasDamga), iptal).ConfigureAwait(false);
-            var sesKayma = Hizala(sc, sk);
-            if (sesKayma is null)
-            {
-                throw new DogrulamaHatasi("Ses aslıyla aynı hizada değil.");
-            }
+            return Enumerable.Range(0, n).ToArray();
+        }
 
-            s.Ayrinti.Add("Ses ilk karede başlıyor" + (sesKayma.Value == 0 ? "" : " (" + sesKayma.Value + " örnek)") + ".");
+        var var = new List<(bool Kesin, bool Belki)>();
+        for (var i = 0; i < n; i++)
+        {
+            var.Add(await SesPaketiVarAsync(v, p, i, iptal).ConfigureAwait(false));
+        }
+
+        foreach (var sec in new Func<(bool Kesin, bool Belki), bool>[] { x => x.Kesin, x => x.Belki })
+        {
+            if (var.Count(sec) == c.Sesler.Count)
+            {
+                var sira = 0;
+                return var.Select(x => sec(x) ? sira++ : -1).ToArray();
+            }
+        }
+
+        throw new DogrulamaHatasi("Ses izi sayısı aslından farklı (" + c.Sesler.Count.ToString(CultureInfo.InvariantCulture) + " / " + n.ToString(CultureInfo.InvariantCulture) + ").");
+    }
+
+    /// <summary>Aslında, parçanın aralığında bu izin ses paketi var mı (Kesin: görünen aralıkta; Belki: baştaki gizli payla birlikte).</summary>
+    private static async Task<(bool Kesin, bool Belki)> SesPaketiVarAsync(Video v, KesimPlani p, int iz, CancellationToken iptal)
+    {
+        var bas = v.Tb.Saniye(p.BasDamga);
+        var gizli = v.Tb.Saniye(p.AnahtarDamga) - 0.3;
+        var son = KesimSonu(v, p);
+        var l = await Inceleme.PaketlerAsync(v, Math.Max(0, v.Saniye(p.AnahtarDamga) - 1), p.SonaKadar ? double.PositiveInfinity : v.Saniye(p.GercekSon) + 1, iptal, akis: iz).ConfigureAwait(false);
+        var z = l.Select(x => v.Sesler[iz].Tb.Saniye(x.Pts)).ToList();
+        return (z.Any(t => t >= bas && t < son - 0.05), z.Any(t => t >= gizli && t < son + 0.05));
+    }
+
+    /// <summary>
+    /// Kullanıcının işaretlediği aralıktaki her kare parçada mı (kesim planından bağımsız). Kopyalanan paketler aslında ardışıktır
+    /// (çözme sırası): dışarıda kalan hiçbir paketin karesi işaretlenen aralıkta olmamalı.
+    /// </summary>
+    internal static void IstenenlerVarMi(List<Paket> kaynak, int sira, int sayi, KesimPlani p)
+    {
+        for (var i = 0; i < kaynak.Count; i++)
+        {
+            if ((i < sira || i >= sira + sayi) && kaynak[i].Pts >= p.BasDamga && kaynak[i].Pts < p.BitDamga)
+            {
+                throw new DogrulamaHatasi(i < sira ? "Parçanın başındaki kareler eksik." : "Parçanın sonundaki kareler eksik.");
+            }
+        }
+    }
+
+    /// <summary>Parçanın kesildiği yer (saniye, aslının damgalarıyla); sona kadar giden parçada sonsuz.</summary>
+    private static double KesimSonu(Video v, KesimPlani p) =>
+        p.SonaKadar || p.SureUs is null ? double.PositiveInfinity : v.Tb.Saniye(p.BasDamga) + p.SureUs.Value / 1e6;
+
+    /// <summary>Kaydedilen her paketin zamanı, aslındaki karşılığının zamanıyla aynı kaydırmayla mı.</summary>
+    internal static void ZamanlariKarsilastir(List<Paket> cikti, ZamanTabani ciktiTb, List<Paket> kaynak, int sira, ZamanTabani kaynakTb, double kayma, double tol, string neyin)
+    {
+        for (var i = 0; i < cikti.Count; i++)
+        {
+            if (Math.Abs(ciktiTb.Saniye(cikti[i].Pts) + kayma - kaynakTb.Saniye(kaynak[sira + i].Pts)) > tol)
+            {
+                throw new DogrulamaHatasi("Kaydedilen " + neyin + " zamanları aslındakilerle uyuşmuyor.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Sesin hizası (görüntüyle aynı kaydırma), başı (ilk görünen karede ses var) ve sonu (kesim noktasına kadar sürüyor).
+    /// Aslında zaten ses olmayan yer (geç başlayan, erken biten ya da boşluklu iz) eksik sayılmaz.
+    /// </summary>
+    internal static void SesiDenetle(Video v, KesimPlani p, int iz, ZamanTabani ctb, List<Paket> cs, List<Paket> ks, int sira, double kayma, double ilkGoruntu, string ne)
+    {
+        var ktb = v.Sesler[iz].Tb;
+        // Başlangıç işaretli kapta damgalar örnek kesinliğindedir; öbür kaplar milisaniyeye ya da 90 kHz'e yuvarlar.
+        var birim = Math.Max(ctb.Saniye(1), ktb.Saniye(1));
+        var tol = v.TamBaslangic ? Math.Max(2e-6, 1.5 * birim) : Math.Max(0.003, 3 * birim);
+        ZamanlariKarsilastir(cs, ctb, ks, sira, ktb, kayma, tol, "sesin (" + (iz + 1).ToString(CultureInfo.InvariantCulture) + ". iz)");
+
+        double Asil(int i) => ktb.Saniye(ks[i].Pts);
+        var gorunen = kayma + (v.TamBaslangic ? 0 : ilkGoruntu); // parçada görünen ilk karenin aslındaki zamanı
+        if (sira > 0 && Asil(sira) > gorunen + (v.TamBaslangic ? tol : 0.1) && Asil(sira) - Asil(sira - 1) < 0.3)
+        {
+            throw new DogrulamaHatasi("Kaydedilen " + ne + " parçanın başında eksik.");
+        }
+
+        var sonraki = sira + cs.Count;
+        if (sonraki < ks.Count && Asil(sonraki) < KesimSonu(v, p) - 0.05)
+        {
+            throw new DogrulamaHatasi("Kaydedilen " + ne + " parçanın sonuna kadar gitmiyor.");
+        }
+    }
+
+    /// <summary>Sıkıştırılmamış sesin bütün örnekleri aslıyla, doğru yerinde ve birebir aynı mı.</summary>
+    private static async Task PcmKarsilastirAsync(Video v, KesimPlani p, string cikti, Video c, int iz, int yeri, double kayma, string ne, CancellationToken iptal)
+    {
+        var kanal = Math.Max(1, v.Sesler[iz].Kanal);
+        var hz = v.Sesler[iz].Hz > 0 ? v.Sesler[iz].Hz : 48000;
+        // Çıktının ilk örneğinin aslındaki yeri. Kabın yuvarlaması kadar (MOV/MP4'te 2 örnek, öbürlerinde 3 ms) pay bırakılır.
+        var pay = v.TamBaslangic ? 2 : (int)Math.Ceiling(hz * 0.003);
+        var ilkSes = c.Sesler[yeri].Baslangic + kayma;
+        var yer = ilkSes - v.BaslangicUs / 1e6 - (double)pay / hz;
+        var konum = Math.Max(0, yer - 1);
+        var basi = konum > 0 ? new[] { "-ss", Arguman.Mikro((long)(konum * 1e6)) } : Array.Empty<string>();
+        konum = konum > 0 ? (long)(konum * 1e6) / 1e6 : 0;
+        var kesit = "atrim=start=" + Arguman.Mikro((long)Math.Round(Math.Max(0, yer - konum) * 1e6)) + ":duration=" + Arguman.Mikro((long)((c.Sure + 2) * 1e6));
+        string[] Arg(string[] onceki, string yol, int sira, string[] suzgec) => new[] { "-hide_banner", "-nostdin", "-v", "error" }.Concat(onceki)
+            .Concat(new[] { "-i", yol, "-map", "0:a:" + sira.ToString(CultureInfo.InvariantCulture) }).Concat(suzgec).Concat(new[] { "-c:a", "pcm_f32le", "-f", "f32le", "-" }).ToArray();
+
+        var k = new OrnekKarsilastirici(kanal * 4, 2 * pay);
+        SurecSonucu? asil = null;
+        var kayit = await Surec.CalistirAsync(Motor.Ffmpeg, Arg(Array.Empty<string>(), cikti, yeri, Array.Empty<string>()), iptal, ikili: async a =>
+        {
+            asil = await Surec.CalistirAsync(Motor.Ffmpeg, Arg(basi, v.Yol, iz, new[] { "-af", kesit }), iptal, ikili: b => k.CalistirAsync(a, b, iptal)).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+        iptal.ThrowIfCancellationRequested();
+        if (kayit.Kod != 0 || asil is null || asil.Kod != 0)
+        {
+            // Okunamayan ses "aynı" sayılmaz: doğrulama yapılamadı.
+            Gunluk.Yaz("Ses örnekleri okunamadı: " + kayit.Hata + " " + asil?.Hata);
+            throw new DogrulamaHatasi("Kaydedilen " + ne + " okunamadı.");
+        }
+
+        if (!k.Ayni)
+        {
+            throw new DogrulamaHatasi("Kaydedilen " + ne + " aslıyla örnek örnek aynı değil.");
+        }
+
+        // Baş ve son: aslında ses varken parçada olmayan yer kalmamalı (paket boyu kadar pay: 0,15 sn).
+        if (ilkSes > v.Tb.Saniye(p.GercekBas) + 0.15 && (await Inceleme.PaketlerAsync(v, Math.Max(0, v.Saniye(p.GercekBas) - 1), v.Saniye(p.GercekBas) + 0.1, iptal, akis: iz).ConfigureAwait(false))
+            .Any(x => v.Sesler[iz].Tb.Saniye(x.Pts) >= v.Tb.Saniye(p.GercekBas) && v.Sesler[iz].Tb.Saniye(x.Pts) < ilkSes - 0.05))
+        {
+            throw new DogrulamaHatasi("Kaydedilen " + ne + " parçanın başında eksik.");
+        }
+
+        if (k.AsilSurdu && ilkSes + (double)k.Kare / hz < KesimSonu(v, p) - 0.15)
+        {
+            throw new DogrulamaHatasi("Kaydedilen " + ne + " parçanın sonuna kadar gitmiyor.");
         }
     }
 
     private static async Task<(int Sayi, long IlkPts, int Sira, List<Paket> Kaynak)> AraliktaKarsilastirAsync(Video v, KesimPlani p, List<Paket> cikti, double bit, int akis, string ne, CancellationToken iptal, bool sonaKadar = false)
     {
+        if (cikti.Count == 0)
+        {
+            throw new DogrulamaHatasi("Kaydedilen dosyada " + ne + " yok.");
+        }
+
         var bas = v.Saniye(p.AnahtarDamga);
         DogrulamaHatasi? son = null;
         foreach (var geri in new[] { 3.0, 15.0, 65.0, double.PositiveInfinity })
@@ -216,8 +372,6 @@ internal static class Dogrulama
         throw new DogrulamaHatasi("Kaydedilen " + ne + " paketleri aslıyla bayt bayt aynı değil.");
     }
 
-    private static string Konum(Video v, long damga) => Arguman.Mikro(Math.Max(0, v.Tb.MikroAsagi(damga) - v.BaslangicUs));
-
     /// <summary>Motorun gösterdiği ilk karenin zamanı (saniye, dosyadaki zamanıyla); okunamazsa null.</summary>
     private static async Task<double?> IlkKareZamaniAsync(string yol, CancellationToken iptal)
     {
@@ -262,76 +416,127 @@ internal static class Dogrulama
             arg.AddRange(new[] { "-t", "3" });
         }
 
-        arg.AddRange(new[] { "-f", "null", "-" });
+        // Kareler dosyanın kendi zaman tabanıyla sayılır (yoksa yuvarlanan damgalar hata gibi görünür).
+        arg.AddRange(new[] { "-enc_time_base", "demux", "-f", "null", "-" });
         var r = await Surec.CalistirAsync(Motor.Ffmpeg, arg, iptal).ConfigureAwait(false);
         iptal.ThrowIfCancellationRequested();
-        if (r.Kod != 0 || r.Hata.Trim().Length > 0)
+        if (r.Kod != 0 || r.Hata.Split('\n').Any(x => x.Trim().Length > 0 && !x.StartsWith("[null @", StringComparison.Ordinal)))
         {
             Gunluk.Yaz("Çözme denetimi: " + r.Hata);
             throw new DogrulamaHatasi((son is null ? "Kaydedilen dosya" : son.Value ? "Sondaki kareler" : "Baştaki kareler") + " hatasız çözülemedi.");
         }
     }
+}
 
-    private static async Task<byte[]> SesOrnekleriAsync(string yol, string? konum, CancellationToken iptal)
+/// <summary>
+/// İki ham ses akışını (aynı kare boyu) baştan sona karşılaştırır: a'nın bütün kareleri b'de, en çok <c>pay</c> kare ileride, kesintisiz
+/// ve birebir bulunmalı. Kayma baştan bilinmez (kaplar zamanı yuvarlar): olası bütün kaymalar birlikte denenir, tutmayan elenir.
+/// </summary>
+internal sealed class OrnekKarsilastirici
+{
+    private const int Blok = 16384;
+    private const int EnAzSurme = 4800; // bundan kısa kalan (0,1 sn) "sürüyordu" sayılmaz
+    private readonly int _kareBoyu;
+    private readonly int _pay;
+    private readonly List<int> _adaylar;
+
+    public OrnekKarsilastirici(int kareBoyu, int pay)
     {
-        var arg = new List<string> { "-hide_banner", "-nostdin", "-v", "error" };
-        if (konum is not null)
-        {
-            arg.AddRange(new[] { "-ss", konum });
-        }
-
-        arg.AddRange(new[] { "-i", yol, "-map", "0:a:0", "-t", "2", "-ac", "2", "-ar", "48000", "-f", "s16le", "-" });
-        using var ms = new MemoryStream();
-        var r = await Surec.CalistirAsync(Motor.Ffmpeg, arg, iptal, ikili: async akis => await akis.CopyToAsync(ms).ConfigureAwait(false)).ConfigureAwait(false);
-        iptal.ThrowIfCancellationRequested();
-        if (r.Kod != 0)
-        {
-            // Okunamayan ses "aynı" sayılmaz: doğrulama yapılamadı.
-            Gunluk.Yaz("Ses örnekleri okunamadı (" + Path.GetFileName(yol) + "): " + r.Hata);
-            throw new DogrulamaHatasi("Ses örnekleri okunamadı.");
-        }
-
-        return ms.ToArray();
+        _kareBoyu = kareBoyu;
+        _pay = pay;
+        _adaylar = Enumerable.Range(0, pay + 1).ToList();
     }
 
-    /// <summary>İki ses parçası (s16le, 2 kanal) en çok ±4 örnek kaymayla aynı mı; kayma ya da null.</summary>
-    internal static int? Hizala(byte[] a, byte[] b)
+    /// <summary>a'nın karşılaştırılan kare sayısı.</summary>
+    public long Kare { get; private set; }
+
+    public bool Ayni => _adaylar.Count > 0;
+
+    /// <summary>a bittikten sonra b'de daha ses vardı.</summary>
+    public bool AsilSurdu { get; private set; }
+
+    public async Task CalistirAsync(Stream a, Stream b, CancellationToken iptal)
     {
-        if (a.Length < 4 * 4800 || b.Length < 4 * 4800)
+        var blokBayt = Blok * _kareBoyu;
+        var payBayt = _pay * _kareBoyu;
+        var ta = new byte[blokBayt];
+        var tb = new byte[blokBayt + payBayt];
+        var dolu = await DoldurAsync(b, tb, 0, iptal).ConfigureAwait(false); // b'nin a ile aynı yerden başlayan penceresi (pay kadar uzun)
+        while (_adaylar.Count > 0)
         {
-            return a.Length == 0 && b.Length == 0 ? 0 : null;
+            var n = await DoldurAsync(a, ta, 0, iptal).ConfigureAwait(false);
+            n -= n % _kareBoyu;
+            if (n == 0)
+            {
+                AsilSurdu = dolu > payBayt + EnAzSurme * _kareBoyu;
+                return;
+            }
+
+            // Sessizlik her kaymada tutar: aday elenmez, zaman da harcanmaz.
+            if (_adaylar.Count == 1 || dolu < n + payBayt || !Sifir(ta, n) || !Sifir(tb, n + payBayt))
+            {
+                var m = n;
+                _adaylar.RemoveAll(k => !Esit(ta, tb, k * _kareBoyu, m, dolu));
+            }
+
+            Kare += n / _kareBoyu;
+            var kalan = Math.Max(0, dolu - n);
+            Buffer.BlockCopy(tb, dolu - kalan, tb, 0, kalan);
+            dolu = await DoldurAsync(b, tb, kalan, iptal).ConfigureAwait(false);
+            if (n < blokBayt)
+            {
+                AsilSurdu = dolu > payBayt + EnAzSurme * _kareBoyu;
+                return;
+            }
+        }
+    }
+
+    private static bool Esit(byte[] a, byte[] b, int kayma, int n, int dolu)
+    {
+        if (kayma + n > dolu)
+        {
+            return false;
         }
 
-        // ilk 10 ms ve son 10 ms karşılaştırılmaz (kodlayıcı çerçeve sınırı); arası birebir aynı olmalı.
-        foreach (var k in new[] { 0, 1, -1, 2, -2, 3, -3, 4, -4 })
+        for (var i = 0; i < n; i++)
         {
-            var ofs = k * 4;
-            var bas = 480 * 4;
-            var uzun = Math.Min(a.Length, b.Length) - bas * 2 - 16;
-            if (uzun <= 0)
+            if (a[i] != b[i + kayma])
             {
-                return null;
-            }
-
-            var esit = true;
-            for (var i = 0; i < uzun; i++)
-            {
-                var ia = bas + i;
-                var ib = bas + i + ofs;
-                if (ib < 0 || ib >= b.Length || a[ia] != b[ib])
-                {
-                    esit = false;
-                    break;
-                }
-            }
-
-            if (esit)
-            {
-                return k;
+                return false;
             }
         }
 
-        return null;
+        return true;
+    }
+
+    private static bool Sifir(byte[] t, int n)
+    {
+        for (var i = 0; i < n; i++)
+        {
+            if (t[i] != 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Tamponu dolana ya da akış bitene kadar okur; dolu bayt sayısını döndürür.</summary>
+    private static async Task<int> DoldurAsync(Stream s, byte[] t, int dolu, CancellationToken iptal)
+    {
+        while (dolu < t.Length)
+        {
+            var r = await s.ReadAsync(t, dolu, t.Length - dolu, iptal).ConfigureAwait(false);
+            if (r <= 0)
+            {
+                break;
+            }
+
+            dolu += r;
+        }
+
+        return dolu;
     }
 }
 

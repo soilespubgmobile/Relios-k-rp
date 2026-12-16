@@ -10,10 +10,18 @@ internal sealed class SesIzi
 
     public int Hz { get; set; }
 
+    public string? Profil { get; set; }
+
     public string? Ad { get; set; }
 
     /// <summary>İzin ilk örneğinin zamanı (saniye, dosyadaki zamanıyla).</summary>
     public double Baslangic { get; set; }
+
+    /// <summary>Ses paketlerinin damgalarının zaman tabanı.</summary>
+    public ZamanTabani Tb { get; set; }
+
+    /// <summary>Sıkıştırılmamış ses: paketleri kap yeniden bölebilir, o yüzden örnekleri karşılaştırılır.</summary>
+    public bool Pcm => Kodek.StartsWith("pcm_", StringComparison.Ordinal);
 }
 
 internal sealed class Bolum
@@ -161,8 +169,10 @@ internal static class Inceleme
                     Kodek = Json.Yazi(o, "codec_name") ?? "?",
                     Kanal = (int)(Json.Tam(o, "channels") ?? 0),
                     Hz = (int)(Json.Tam(o, "sample_rate") ?? 0),
+                    Profil = Json.Yazi(o, "profile"),
                     Ad = Json.Yazi(etiket, "title"),
                     Baslangic = Json.Sayi(o, "start_time") ?? 0,
+                    Tb = ZamanTabaniOku(Json.Yazi(o, "time_base")) ?? new ZamanTabani(1, 1_000_000),
                 });
             }
             else if (tur == "subtitle")
@@ -181,15 +191,7 @@ internal static class Inceleme
         v.Genislik = (int)(Json.Tam(goruntu, "width") ?? 0);
         v.Yukseklik = (int)(Json.Tam(goruntu, "height") ?? 0);
         v.KareHizi = Oran(Json.Yazi(goruntu, "avg_frame_rate")) ?? Oran(Json.Yazi(goruntu, "r_frame_rate")) ?? 0;
-        var tb = Json.Yazi(goruntu, "time_base") ?? "1/1000";
-        var tbp = tb.Split('/');
-        if (tbp.Length != 2 || !long.TryParse(tbp[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var pay) ||
-            !long.TryParse(tbp[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var payda) || pay <= 0 || payda <= 0)
-        {
-            throw new VideoHatasi("Video okunamadı (zaman tabanı geçersiz).");
-        }
-
-        v.Tb = new ZamanTabani(pay, payda);
+        v.Tb = ZamanTabaniOku(Json.Yazi(goruntu, "time_base") ?? "1/1000") ?? throw new VideoHatasi("Video okunamadı (zaman tabanı geçersiz).");
         v.Donus = Donus(goruntu);
         var sar = Oran(Json.Yazi(goruntu, "sample_aspect_ratio")) ?? 1;
         if (sar <= 0 || double.IsNaN(sar))
@@ -366,6 +368,16 @@ internal static class Inceleme
         }
 
         return sonuc;
+    }
+
+    /// <summary>"1/15360" biçimi; geçersizse null.</summary>
+    private static ZamanTabani? ZamanTabaniOku(string? s)
+    {
+        var p = (s ?? "").Split('/');
+        return p.Length == 2 && long.TryParse(p[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var pay) &&
+               long.TryParse(p[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var payda) && pay > 0 && payda > 0
+            ? new ZamanTabani(pay, payda)
+            : null;
     }
 
     private static double? Oran(string? s)

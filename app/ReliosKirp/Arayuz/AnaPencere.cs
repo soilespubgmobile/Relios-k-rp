@@ -142,17 +142,17 @@ internal sealed partial class AnaPencere : Window
         _oynatDugme.Click += (_, _) => OynatDurdur();
         System.Windows.Automation.AutomationProperties.SetName(_oynatDugme, "Oynat");
         var oynatma = Parca.Yan(6,
-            SimgeDugmesi(Parca.SOnceki, "Önceki anahtar kare (Shift + ←)", () => _ = AnahtarAdimAsync(-1)),
-            SimgeDugmesi(Parca.SSol, "Önceki kare (←)", () => _ = KareAdimAsync(-1)),
+            SimgeDugmesi(Parca.SOnceki, "Önceki anahtar kare (Shift + ←)", () => _ = Guvenle(AnahtarAdimAsync(-1))),
+            SimgeDugmesi(Parca.SSol, "Önceki kare (←)", () => _ = Guvenle(KareAdimAsync(-1))),
             _oynatDugme,
-            SimgeDugmesi(Parca.SSag, "Sonraki kare (→)", () => _ = KareAdimAsync(1)),
-            SimgeDugmesi(Parca.SSonraki, "Sonraki anahtar kare (Shift + →)", () => _ = AnahtarAdimAsync(1)));
+            SimgeDugmesi(Parca.SSag, "Sonraki kare (→)", () => _ = Guvenle(KareAdimAsync(1))),
+            SimgeDugmesi(Parca.SSonraki, "Sonraki anahtar kare (Shift + →)", () => _ = Guvenle(AnahtarAdimAsync(1))));
         oynatma.HorizontalAlignment = HorizontalAlignment.Center;
         _videoDugmeleri.Add(_oynatDugme);
 
-        _girisDugme = Parca.Dugme("Başlangıç", "KucukIkincil", (_, _) => _ = GirisIsaretleAsync(), Parca.SBayrak);
+        _girisDugme = Parca.Dugme("Başlangıç", "KucukIkincil", (_, _) => _ = Guvenle(GirisIsaretleAsync()), Parca.SBayrak);
         _girisDugme.ToolTip = "Parçanın başlangıcı: imlecin olduğu kare (I)";
-        _cikisDugme = Parca.Dugme("Bitiş", "KucukIkincil", (_, _) => _ = CikisIsaretleAsync(), Parca.SBayrak);
+        _cikisDugme = Parca.Dugme("Bitiş", "KucukIkincil", (_, _) => _ = Guvenle(CikisIsaretleAsync()), Parca.SBayrak);
         _cikisDugme.ToolTip = "Parçanın bitişi: imlecin olduğu kare dahil (O)";
         _ekleDugme = Parca.Dugme("Parça ekle", "KucukBirincil", (_, _) => ParcaEkle(), Parca.SEkle);
         _ekleDugme.ToolTip = "Seçimi parçalara ekle (Enter)";
@@ -332,7 +332,9 @@ internal sealed partial class AnaPencere : Window
         Closing += Kapaniyor;
         Closed += (_, _) =>
         {
+            _acmaIptal?.Cancel();
             _videoIptal?.Cancel();
+            _kareIptal?.Cancel();
             _oynatici.Dispose();
         };
         Durumlar();
@@ -510,17 +512,25 @@ internal sealed partial class AnaPencere : Window
 
     private void Kapaniyor(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        if (_kaydediliyor && !Ortam.Denetimde)
+        if (_kaydediliyor)
         {
-            if (!Kutu.Sor(this, "Kayıt sürüyor", "Parçalar kaydediliyor. Durdurup kapatılsın mı? Yarım kalan parça silinir; bitmiş olanlar kalır.", "Durdur ve kapat", "Devam et", tehlike: true))
+            e.Cancel = true; // kayıt durup yarım dosya silinince KaydetAsync kapatır
+            if (_kapanacak || !Kutu.Sor(this, "Kayıt sürüyor", "Parçalar kaydediliyor. Durdurup kapatılsın mı? Yarım kalan parça silinir; bitmiş olanlar kalır.", "Durdur ve kapat", "Devam et", tehlike: true))
             {
-                e.Cancel = true;
                 return;
             }
 
+            if (!_kaydediliyor)
+            {
+                _ = Dispatcher.BeginInvoke(new Action(Close)); // soru açıkken kayıt bitti
+                return;
+            }
+
+            _kapanacak = true;
+            IsEnabled = false;
             _kayitIptal?.Cancel();
         }
-        else if (_parcalar.Count > 0 && !_kaydedildi && !Ortam.Denetimde)
+        else if (_parcalar.Count > 0 && !_kaydedildi && !_kapanacak && !Ortam.Denetimde)
         {
             if (!Kutu.Sor(this, "Parçalar kaydedilmedi", "İşaretlediğin parçalar henüz kaydedilmedi. Yine de kapatılsın mı?", "Kapat", "Vazgeç"))
             {

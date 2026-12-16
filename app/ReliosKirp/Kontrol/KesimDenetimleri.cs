@@ -132,8 +132,8 @@ internal static class KesimDenetimleri
     // ------------------------------------------------------------------ kesim
 
     /// <summary>
-    /// Her deneme videosunda: baştan, ortadan, sondan ve rastgele parçalar kesilir; program kendi doğrulamasını yapar, ayrıca
-    /// çıktının çözülen kareleri aslının çözülen kareleriyle (MD5) bağımsız olarak karşılaştırılır.
+    /// Her deneme videosunda: baştan, ortadan, sondan, tam anahtar kareden ve rastgele parçalar kesilir; program kendi doğrulamasını
+    /// yapar, ayrıca çıktının çözülen kareleri (MD5) ve MOV/MP4'te bütün ses izlerinin her örneği aslıyla bağımsız karşılaştırılır.
     /// </summary>
     public static async Task KesimAsync(Rapor r, string videolar, bool yerel = false)
     {
@@ -178,6 +178,21 @@ internal static class KesimDenetimleri
                 durumlar.Add((x, rnd.Next(x + 1, Math.Min(n, x + 300))));
             }
 
+            // Tam anahtar karede başlayan parçalar (Shift + → ile gidilen yer): sesin önceki paketlerinin de alınması gereken durum.
+            var anahtarlar = hepsi.Where(p => p.Anahtar).Select(p => kareler.BinarySearch(p.Pts)).Where(x => x > 0 && x < n - 12).Distinct().OrderBy(x => x).ToList();
+            if (anahtarlar.Count > 0)
+            {
+                durumlar.Add((anahtarlar[0], Math.Min(n - 1, anahtarlar[0] + 20)));
+                var x = anahtarlar[rnd.Next(anahtarlar.Count)];
+                durumlar.Add((x, rnd.Next(x + 1, Math.Min(n, x + 300))));
+            }
+
+            var asilSesler = new List<float[]>();
+            for (var i = 0; v.TamBaslangic && i < v.Sesler.Count; i++)
+            {
+                asilSesler.Add(await SesCozAsync(yol, i));
+            }
+
             var kaynakOzetleri = await KareOzetleriAsync(yol);
             r.Dogru(kaynakOzetleri.Count == n, ad + ": kare sayısı (paket " + n.ToString(CultureInfo.InvariantCulture) + ", çözülen " +
                                                kaynakOzetleri.Count.ToString(CultureInfo.InvariantCulture) + ")");
@@ -194,7 +209,15 @@ internal static class KesimDenetimleri
                     var sonuc = await Kesim.KesAsync(v, plan, hedef, null, CancellationToken.None);
                     var d = await Dogrulama.DogrulaAsync(v, plan, sonuc.Yol, CancellationToken.None);
                     var cozulen = await KareOzetleriAsync(sonuc.Yol);
-                    var (ok, msg) = Bagimsiz(kaynakOzetleri, cozulen, si, ei, v.TamBaslangic);
+                    var ilkKare = v.TamBaslangic ? si : hepsi.Where(p => p.Anahtar && p.Pts <= bas).Select(p => kareler.BinarySearch(p.Pts)).DefaultIfEmpty(0).Max();
+                    var (ok, msg) = Bagimsiz(kaynakOzetleri, cozulen, ilkKare, ei);
+                    for (var i = 0; i < asilSesler.Count; i++)
+                    {
+                        var (sesOk, sesMsg) = BagimsizSes(v, plan, i, asilSesler[i], await SesCozAsync(sonuc.Yol, i));
+                        ok &= sesOk;
+                        msg += "; " + sesMsg;
+                    }
+
                     var parca = Directory.GetFiles(cikis, "*.part*");
                     r.Dogru(d.Tamam && ok && parca.Length == 0,
                         ad + " kare " + si.ToString(CultureInfo.InvariantCulture) + "-" + ei.ToString(CultureInfo.InvariantCulture) + " (" +
@@ -302,8 +325,77 @@ internal static class KesimDenetimleri
         return l;
     }
 
-    /// <summary>Çıktının çözülen kareleri aslının ardışık çözülen kareleri mi; başı ve sonu doğru mu.</summary>
-    internal static (bool Ok, string Mesaj) Bagimsiz(List<string> kaynak, List<string> cikti, int si, int ei, bool tamBaslangic)
+    /// <summary>Ses izinin tamamı (kendi hızında ve kanal sayısıyla, yuvarlamasız); geç başlayan izin başı ve boşluklar sessizlikle dolar.</summary>
+    private static async Task<float[]> SesCozAsync(string yol, int iz)
+    {
+        using var ms = new MemoryStream();
+        await Surec.CalistirAsync(Motor.Ffmpeg, new[]
+        {
+            "-hide_banner", "-nostdin", "-loglevel", "error", "-i", yol, "-map", "0:a:" + iz.ToString(CultureInfo.InvariantCulture),
+            "-af", "aresample=async=1:first_pts=0", "-c:a", "pcm_f32le", "-f", "f32le", "-",
+        }, CancellationToken.None, ikili: async akis => await akis.CopyToAsync(ms).ConfigureAwait(false)).ConfigureAwait(false);
+        var f = new float[ms.Length / 4];
+        Buffer.BlockCopy(ms.GetBuffer(), 0, f, 0, f.Length * 4);
+        return f;
+    }
+
+    /// <summary>
+    /// Çıktının sesi, aslının işaretlenen yerden başlayan örnekleriyle ilk örnekten son örneğe aynı mı (en çok 1 örnek kayma). PCM'de fark
+    /// 0 olmalı. Sıkıştırılmış seste çözücünün kendisi nereden başlandığına göre çok az değişir (AAC'nin ürettiği dolgu gürültüsü,
+    /// Opus'un sönen belleği): duyulamayacak fark (-74 dB) kabul edilir. Paketlerin aynılığı zaten MD5 ile denetleniyor.
+    /// </summary>
+    private static (bool Ok, string Mesaj) BagimsizSes(Video v, KesimPlani p, int iz, float[] asil, float[] cikti)
+    {
+        var ad = "ses " + (iz + 1).ToString(CultureInfo.InvariantCulture);
+        var hz = v.Sesler[iz].Hz;
+        var kanal = Math.Max(1, v.Sesler[iz].Kanal);
+        var yer = (long)Math.Round((v.Tb.Saniye(p.BasDamga) - v.BaslangicUs / 1e6) * hz);
+        var n = cikti.Length / kanal;
+        // Ses, parçanın sonuna ya da aslındaki sesin sonuna kadar sürmeli.
+        var beklenen = Math.Max(0, Math.Min(p.SonaKadar ? long.MaxValue : (long)(p.SureUs!.Value / 1e6 * hz), asil.Length / kanal - yer));
+        if (n == 0 && asil.Skip((int)(yer * kanal)).Take((int)(beklenen * kanal)).All(x => x == 0))
+        {
+            return (true, ad + ": aslında da bu aralıkta ses yok");
+        }
+
+        if (n < beklenen - hz / 20)
+        {
+            return (false, ad + " kısa: " + n.ToString(CultureInfo.InvariantCulture) + " örnek (beklenen " + beklenen.ToString(CultureInfo.InvariantCulture) + ")");
+        }
+
+        var sinir = v.Sesler[iz].Pcm ? 0f : 0.0002f;
+        var enAz = float.MaxValue;
+        var enAzYer = 0;
+        var enAzKayma = 0;
+        foreach (var k in new[] { 0, 1, -1 })
+        {
+            var enBuyuk = 0f;
+            var enBuyukYer = 0;
+            var ilk = (yer + k) * kanal;
+            for (var i = 0; i < n * kanal; i++)
+            {
+                var j = ilk + i;
+                var f = Math.Abs(cikti[i] - (j >= 0 && j < asil.Length ? asil[j] : 0f));
+                if (f > enBuyuk)
+                {
+                    enBuyuk = f;
+                    enBuyukYer = i / kanal;
+                }
+            }
+
+            if (enBuyuk < enAz)
+            {
+                (enAz, enAzYer, enAzKayma) = (enBuyuk, enBuyukYer, k);
+            }
+        }
+
+        var ok = enAz <= sinir;
+        return (ok, ad + ": " + n.ToString(CultureInfo.InvariantCulture) + " örnek " + (ok && enAz == 0 ? "aynı" : "en büyük fark " + enAz.ToString("0.000000", CultureInfo.InvariantCulture) +
+            " (örnek " + enAzYer.ToString(CultureInfo.InvariantCulture) + ", kayma " + enAzKayma.ToString(CultureInfo.InvariantCulture) + ")"));
+    }
+
+    /// <summary>Çıktının çözülen kareleri aslının ardışık çözülen kareleri mi; tam beklenen karede başlıyor, sonu eksik değil mi.</summary>
+    internal static (bool Ok, string Mesaj) Bagimsiz(List<string> kaynak, List<string> cikti, int si, int ei)
     {
         if (cikti.Count == 0)
         {
@@ -333,7 +425,7 @@ internal static class KesimDenetimleri
             }
 
             var son = j + cikti.Count - 1;
-            var basOk = tamBaslangic ? j == si : j <= si;
+            var basOk = j == si;
             var sonOk = son >= ei && son <= ei + 6;
             return (basOk && sonOk, "kare " + j.ToString(CultureInfo.InvariantCulture) + ".." + son.ToString(CultureInfo.InvariantCulture) +
                                     " (istenen " + si.ToString(CultureInfo.InvariantCulture) + ".." + ei.ToString(CultureInfo.InvariantCulture) + ")");

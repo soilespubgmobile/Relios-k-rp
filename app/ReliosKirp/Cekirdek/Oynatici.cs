@@ -9,6 +9,7 @@ internal sealed class Oynatici : IDisposable
     private const int KuyrukBoyu = 6;
     private readonly object _kilit = new();
     private readonly Queue<Kare> _kuyruk = new();
+    private readonly System.Collections.Concurrent.ConcurrentBag<byte[]> _havuz = new();
     private readonly SemaphoreSlim _bos = new(KuyrukBoyu, KuyrukBoyu);
     private CancellationTokenSource? _cts;
     private SesCikisi? _ses;
@@ -85,7 +86,16 @@ internal sealed class Oynatici : IDisposable
         }
     }
 
-    /// <summary>Gösterilme zamanı gelmiş en son kare (daha eskiler atılır); yoksa null.</summary>
+    /// <summary>Gösterilen kareyi geri verir: belleği sonraki karede yeniden kullanılır (saniyede yüzlerce MB ayrılmasın).</summary>
+    public void Birak(Kare k)
+    {
+        if (_havuz.Count < KuyrukBoyu + 2)
+        {
+            _havuz.Add(k.Bgra);
+        }
+    }
+
+    /// <summary>Gösterilme zamanı gelmiş en son kare (daha eskiler atılır); yoksa null. Gösterildikten sonra Birak'a verilir.</summary>
     public Kare? SiradakiKare()
     {
         Kare? son = null;
@@ -115,6 +125,11 @@ internal sealed class Oynatici : IDisposable
         {
             while (_kuyruk.Count > 0 && _kuyruk.Peek().Zaman <= konum + 0.004)
             {
+                if (son is not null)
+                {
+                    Birak(son);
+                }
+
                 son = _kuyruk.Dequeue();
                 _bos.Release();
             }
@@ -188,14 +203,19 @@ internal sealed class Oynatici : IDisposable
             var sonuc = await Surec.CalistirAsync(Motor.Ffmpeg, new[]
             {
                 "-hide_banner", "-nostdin", "-v", "error", "-ss", ss, "-i", v.Yol, "-map", "0:V:0", "-an", "-sn",
-                "-vf", "fps=" + fpsYazi + ",scale=" + w.ToString(CultureInfo.InvariantCulture) + ":" + h.ToString(CultureInfo.InvariantCulture) +
+                // start_time=0: değişken kare hızında ilk kare gecikse de görüntü sesin gerisine ya da önüne düşmez.
+                "-vf", "fps=" + fpsYazi + ":start_time=0,scale=" + w.ToString(CultureInfo.InvariantCulture) + ":" + h.ToString(CultureInfo.InvariantCulture) +
                        ":flags=bilinear,format=bgra",
                 "-f", "rawvideo", "-",
             }, iptal, ikili: async akis =>
             {
                 while (!iptal.IsCancellationRequested)
                 {
-                    var tampon = new byte[boy];
+                    if (!_havuz.TryTake(out var tampon) || tampon.Length != boy)
+                    {
+                        tampon = new byte[boy];
+                    }
+
                     var n = 0;
                     while (n < boy)
                     {
@@ -264,7 +284,9 @@ internal sealed class Oynatici : IDisposable
             await Surec.CalistirAsync(Motor.Ffmpeg, new[]
             {
                 "-hide_banner", "-nostdin", "-v", "error", "-ss", ss, "-i", v.Yol, "-map", "0:a:" + sesIzi.ToString(CultureInfo.InvariantCulture),
-                "-vn", "-sn", "-ac", "2", "-ar", SesCikisi.Hz.ToString(CultureInfo.InvariantCulture), "-f", "s16le", "-",
+                // Ses görüntüyle aynı anda başlar: geç başlayan izin başı ve izdeki boşluklar sessizlikle dolar.
+                "-vn", "-sn", "-af", "aresample=async=1:first_pts=0",
+                "-ac", "2", "-ar", SesCikisi.Hz.ToString(CultureInfo.InvariantCulture), "-f", "s16le", "-",
             }, iptal, ikili: akis => ses.CalAsync(akis, () =>
             {
                 lock (_kilit)

@@ -16,6 +16,18 @@ internal sealed class KesimPlani
 
     public long OffsetUs { get; set; }
 
+    /// <summary>
+    /// Başlangıç işaretli kapta ses aynı dosyadan ayrıca okunur ve görüntünün anahtar karesinden birkaç paket önce başlar: sesin
+    /// çözücüsü ilk örneği doğru çıkarmak için önceki paketlere ihtiyaç duyar. Fazlalığı başlangıç işareti gizler.
+    /// Okumaya başlanan yer (mikrosaniye); null ise dosyanın başı.
+    /// </summary>
+    public long? SesSeekUs { get; set; }
+
+    public long SesOffsetUs { get; set; }
+
+    /// <summary>Her ses izi için çıktının zamanıyla (işaretlenen kare 0) bundan önceki paketler alınmaz (mikrosaniye). Boşsa ses ayrıca okunmaz.</summary>
+    public long[] SesEsikUs { get; set; } = Array.Empty<long>();
+
     /// <summary>Süre sınırı (mikrosaniye); null ise videonun sonuna kadar.</summary>
     public long? SureUs { get; set; }
 
@@ -44,8 +56,9 @@ internal sealed class KesimSonucu
 
 /// <summary>
 /// Kayıpsız kesim: hiçbir kare yeniden kodlanmaz. Kopyalama başlangıçtan önceki anahtar kareden başlar; MOV/MP4'te dosyaya
-/// başlangıç işareti (edit list) yazılır, oynatıcı tam işaretlenen kareden başlar. Bitiş, B-kare düzenini bozmayan ilk temiz
-/// noktaya oturur (işaretlenen son kare her zaman içindedir; sonda en çok birkaç kare fazla olabilir, boşluk olmaz).
+/// başlangıç işareti (edit list) yazılır, oynatıcı tam işaretlenen kareden başlar. Öbür kaplarda parça tam o anahtar kareden başlar
+/// (motor daha geriye gitse de öncesi alınmaz). Bitiş, B-kare düzenini bozmayan ilk temiz noktaya oturur (işaretlenen son kare her
+/// zaman içindedir; sonda en çok birkaç kare fazla olabilir, boşluk olmaz).
 /// </summary>
 internal static class Kesim
 {
@@ -138,7 +151,35 @@ internal static class Kesim
             p.SondaFazla = 0;
         }
 
+        // 4) Başlangıç işaretli kapta ses. Motor görüntünün anahtar karesine gidince sesi de tam o ana götürür; bir önceki ses paketi
+        // alınmazsa parçanın ilk 20-40 ms'sinde ses bozuk çözülür. Ses için birkaç paket daha geriden (ya da dosyanın başından) okunur.
+        if (v.TamBaslangic && v.Sesler.Count > 0)
+        {
+            p.SesEsikUs = v.Sesler.Select(s => kUs - sUs - SesPayiUs(s)).ToArray();
+            var enErken = kUs - v.Sesler.Max(SesPayiUs) - 100_000;
+            p.SesSeekUs = enErken > v.Tb.MikroAsagi(v.IlkDamga) ? enErken - v.BaslangicUs : null;
+            p.SesOffsetUs = (p.SesSeekUs ?? 0) + v.BaslangicUs - sUs;
+        }
+
         return p;
+    }
+
+    /// <summary>
+    /// Anahtar kareden önce alınacak ses (mikrosaniye): o anı içeren paket ve çözücünün ihtiyaç duyduğu öncekiler (AAC'de bir paket,
+    /// MP3'te bit deposu, Opus'ta 80 ms). Bilinmeyen kodekte 200 ms.
+    /// </summary>
+    internal static long SesPayiUs(SesIzi s)
+    {
+        var hz = s.Hz > 0 ? s.Hz : 48000;
+        var ornek = s.Kodek switch
+        {
+            "aac" => (s.Profil ?? "").IndexOf("HE", StringComparison.OrdinalIgnoreCase) >= 0 ? 3 * 2048 : 2 * 1024,
+            "ac3" or "eac3" => 2 * 1536,
+            "mp3" or "mp2" => 5 * 1152,
+            _ when s.Pcm => 1024,
+            _ => hz / 5,
+        };
+        return ornek * 1_000_000L / hz + 1000;
     }
 
     /// <summary>
@@ -182,49 +223,110 @@ internal static class Kesim
     private static long OrtaMikro(ZamanTabani tb, long a, long b) =>
         (long)decimal.Floor(((decimal)a + b) * tb.Pay * 1_000_000m / (2m * tb.Payda));
 
-    public static async Task<KesimSonucu> KesAsync(Video v, KesimPlani p, string hedef, IProgress<double>? ilerleme, CancellationToken iptal)
+    /// <summary>Motorun komut satırı (hedef dosya hariç). <paramref name="bastan"/> ise konuma gidilmez, dosya baştan okunur.</summary>
+    internal static List<string> Argumanlar(Video v, KesimPlani p, bool bastan = false)
     {
         var (bicim, _) = Cikti.Bicim(v);
-        var gecici = Cikti.GeciciAd(hedef);
-        var arg = new List<string>
+        var arg = new List<string> { "-hide_banner", "-nostdin", "-loglevel", "warning", "-progress", "pipe:1", "-nostats" };
+        // Konum 0 ise "-ss" verilmez: dizinsiz kaplarda motor başa dönemeyip baştaki saniyeleri atlayabiliyor.
+        var konum = bastan ? 0 : p.SeekUs;
+        if (konum > 0)
         {
-            "-hide_banner", "-nostdin", "-loglevel", "error", "-progress", "pipe:1", "-nostats",
-            "-ss", Arguman.Mikro(p.SeekUs), "-itsoffset", Arguman.Mikro(p.OffsetUs), "-i", v.Yol,
-        };
+            arg.AddRange(new[] { "-ss", Arguman.Mikro(konum) });
+        }
+
+        arg.AddRange(new[] { "-itsoffset", Arguman.Mikro(p.OffsetUs - p.SeekUs + konum), "-i", v.Yol });
+        var sesAyri = p.SesEsikUs.Length > 0;
+        if (sesAyri)
+        {
+            if (p.SesSeekUs is not null)
+            {
+                arg.AddRange(new[] { "-ss", Arguman.Mikro(p.SesSeekUs.Value) });
+            }
+
+            arg.AddRange(new[] { "-itsoffset", Arguman.Mikro(p.SesOffsetUs), "-i", v.Yol });
+        }
+
         if (!p.SonaKadar && p.SureUs is not null)
         {
             arg.Add("-t");
             arg.Add(Arguman.Mikro(p.SureUs.Value));
         }
 
-        arg.AddRange(new[] { "-map", "0:V:0", "-map", "0:a?", "-map", "0:s?" });
+        arg.AddRange(new[] { "-map", "0:V:0", "-map", sesAyri ? "1:a" : "0:a?", "-map", "0:s?" });
         if (bicim == "matroska")
         {
             arg.AddRange(new[] { "-map", "0:t?" });
         }
 
         arg.AddRange(new[] { "-c", "copy", "-map_metadata", "0", "-map_chapters", "0", "-max_muxing_queue_size", "9999" });
+        for (var i = 0; i < p.SesEsikUs.Length; i++)
+        {
+            // Yalnızca eşikten önceki paketleri eler; kalan paketlerin verisine dokunmaz (doğrulamada MD5 ile denetlenir).
+            arg.Add("-bsf:a:" + i.ToString(CultureInfo.InvariantCulture));
+            arg.Add("noise=drop=lt(" + Zaman + "\\," + Arguman.Mikro(p.SesEsikUs[i]) + ")");
+        }
+
+        if (!v.TamBaslangic)
+        {
+            // Başlangıç işareti olmayan kap: motor konuma giderken daha önceki bir anahtar kareye inebilir. Görüntü tam planlanan
+            // anahtar karede başlar (ondan sonra gelen her paket alınır), ses ve altyazı da o andan itibaren.
+            var k = v.Tb.MikroAsagi(p.AnahtarDamga) - v.Tb.MikroAsagi(p.BasDamga);
+            arg.AddRange(new[] { "-bsf:v", "noise=drop=if(ld(0)\\,0\\,if(key*gte(" + Zaman + "\\," + Arguman.Mikro(k - 2000) + ")\\,0*st(0\\,1)\\,1))" });
+            if (v.Sesler.Count > 0)
+            {
+                arg.AddRange(new[] { "-bsf:a", "noise=drop=lt(" + Zaman + "\\," + Arguman.Mikro(k - 1000) + ")" });
+            }
+
+            if (v.AltyaziSayisi > 0)
+            {
+                arg.AddRange(new[] { "-bsf:s", "noise=drop=lt(" + Zaman + "\\," + Arguman.Mikro(k - 1000) + ")" });
+            }
+        }
+
         if (bicim is "mov" or "mp4")
         {
             arg.AddRange(new[] { "-movflags", "+faststart" });
         }
 
-        arg.AddRange(new[] { "-f", bicim, "-n", gecici });
+        arg.AddRange(new[] { "-f", bicim });
+        return arg;
+    }
 
+    /// <summary>Süzgeçte paketin çıktıdaki zamanı (saniye); gösterim damgası olmayan kapta çözme damgası.</summary>
+    private const string Zaman = "if(eq(pts\\,nopts)\\,dts\\,pts)*tb";
+
+    public static async Task<KesimSonucu> KesAsync(Video v, KesimPlani p, string hedef, IProgress<double>? ilerleme, CancellationToken iptal)
+    {
+        var gecici = Cikti.GeciciAd(hedef);
         var toplamUs = p.SonaKadar ? (long)((v.Saniye(v.SonDamga) - v.Saniye(p.BasDamga)) * 1_000_000) : p.SureUs!.Value;
         var saat = System.Diagnostics.Stopwatch.StartNew();
-        Gunluk.Yaz("Kesim: " + v.Yol + " -> " + hedef + " | " + string.Join(" ", arg.Skip(7).Take(6)));
+        Gunluk.Yaz("Kesim: " + v.Yol + " -> " + hedef + " | konum " + Arguman.Mikro(p.SeekUs) + ", kaydırma " + Arguman.Mikro(p.OffsetUs) +
+                   ", süre " + (p.SonaKadar || p.SureUs is null ? "sona kadar" : Arguman.Mikro(p.SureUs.Value)) +
+                   (p.SesEsikUs.Length > 0 ? ", ses konumu " + (p.SesSeekUs is null ? "baş" : Arguman.Mikro(p.SesSeekUs.Value)) : ""));
+        void Satir(string s)
+        {
+            if (s.StartsWith("out_time_us=", StringComparison.Ordinal) &&
+                long.TryParse(s.Substring(12), NumberStyles.Integer, CultureInfo.InvariantCulture, out var us) && toplamUs > 0)
+            {
+                ilerleme?.Report(Math.Max(0, Math.Min(1, (double)us / toplamUs)));
+            }
+        }
+
+        Task<SurecSonucu> Calistir(bool bastan) =>
+            Surec.CalistirAsync(Motor.Ffmpeg, Argumanlar(v, p, bastan).Concat(new[] { "-n", gecici }).ToList(), iptal, Satir, ciktiTopla: false);
+
         SurecSonucu r;
         try
         {
-            r = await Surec.CalistirAsync(Motor.Ffmpeg, arg, iptal, s =>
+            r = await Calistir(false).ConfigureAwait(false);
+            if (!r.Iptal && p.SeekUs > 0 && r.Hata.IndexOf("could not seek", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                if (s.StartsWith("out_time_us=", StringComparison.Ordinal) &&
-                    long.TryParse(s.Substring(12), NumberStyles.Integer, CultureInfo.InvariantCulture, out var us) && toplamUs > 0)
-                {
-                    ilerleme?.Report(Math.Max(0, Math.Min(1, (double)us / toplamUs)));
-                }
-            }, ciktiTopla: false).ConfigureAwait(false);
+                // Motor konuma gidemediyse olduğu yerden okur ve parçanın başı eksik kalır: dosya baştan okunarak yeniden kesilir.
+                Gunluk.Yaz("Konuma gidilemedi, dosya baştan okunuyor.");
+                Cikti.Sil(gecici);
+                r = await Calistir(true).ConfigureAwait(false);
+            }
         }
         catch
         {
@@ -243,6 +345,11 @@ internal static class Kesim
             Cikti.Sil(gecici);
             Gunluk.Yaz("Kesim hatası: " + r.Hata);
             throw new VideoHatasi(Hatalar.Yazma(r.Hata));
+        }
+
+        if (r.Hata.Trim().Length > 0)
+        {
+            Gunluk.Yaz("Kesim notu: " + (r.Hata.Length > 1500 ? r.Hata.Substring(0, 1500) + "…" : r.Hata));
         }
 
         var son = Cikti.Yerlestir(gecici, hedef);

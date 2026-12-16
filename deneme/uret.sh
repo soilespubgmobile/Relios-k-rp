@@ -2,6 +2,7 @@
 # Relios Kırp denemeleri için kaynak videolar (Ubuntu'nun FFmpeg'iyle; yalnızca deneme girdisi, programa girmez).
 # Her biri bir durumu sınar: B-kareli H.264 (OBS benzeri MOV), B-karesiz MP4, açık GOP'lu HEVC, MKV + Opus, değişken kare hızı,
 # çok ses izi + bölüm işaretleri, PCM ses, döndürülmüş video, AV1, VP9 WebM, ProRes, uzun GOP, sessiz video, MPEG-TS, 1080p60.
+# Sonrakiler: AVI + MP3, parçalı MP4 (OBS'nin kaydı), gürültülü ses + B-karesiz MOV, geç başlayan ses, MP4 içinde Opus ve MP3, FLV, MPEG-2.
 set -euo pipefail
 OUT="${1:?klasor}"; mkdir -p "$OUT"; cd "$OUT"
 F="ffmpeg -hide_banner -loglevel error -y"
@@ -42,6 +43,16 @@ $F -f lavfi -i "$(V 640x360 30 10)" -c:v libx264 -preset veryfast -bf 2 -g 60 -p
 $F -f lavfi -i "$(V 640x360 30 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 60 -pix_fmt yuv420p -c:a aac -f mpegts n_ts.ts
 $F -f lavfi -i "$(V 1920x1080 60 10)" -f lavfi -i "$(A 10)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 3 -g 120 -keyint_min 120 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 160k o_1080p60.mov
 $F -f lavfi -i "$(A 8)" -c:a aac p_yalniz_ses.m4a
+G(){ echo "anoisesrc=c=pink:r=$1:d=$2:a=0.5:seed=7"; }
+$F -f lavfi -i "$(V 640x360 30 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v mpeg4 -q:v 5 -bf 0 -g 60 -c:a libmp3lame -b:a 128k q_avi.avi
+$F -f lavfi -i "$(V 640x360 60 12)" -f lavfi -i "$(G 48000 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 120 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 160k -movflags +frag_keyframe+empty_moov+delay_moov s_parcali.mp4
+$F -f lavfi -i "$(V 640x360 60 12)" -f lavfi -i "$(G 44100 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 0 -g 120 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 96k t_gurultu.mov
+$F -f lavfi -i "$(V 640x360 30 12)" -itsoffset 2.5 -f lavfi -i "$(A 8)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 0 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 128k u_gec_ses.mp4
+$F -f lavfi -i "$(V 640x360 30 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 0 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a libopus -b:a 128k v_opus.mp4
+$F -f lavfi -i "$(V 640x360 30 12)" -f lavfi -i "$(G 44100 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 0 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a libmp3lame -b:a 128k w_mp3.mp4
+$F -f lavfi -i "$(V 640x360 30 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -ar 44100 -b:a 128k x_flv.flv
+$F -f lavfi -i "$(V 640x360 25 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v mpeg2video -q:v 4 -bf 2 -g 15 -pix_fmt yuv420p -c:a mp2 -b:a 192k y_mpeg2.mpg
+$F -f lavfi -i "$(V 640x360 30 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a pcm_s16le z_pcm.mkv
 printf 'bu bir video değil\n' > r_bozuk.mp4
 rm -f bolumler.txt
 ls -la

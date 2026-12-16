@@ -36,6 +36,8 @@ internal sealed class ZamanCizelgesi : FrameworkElement
     private readonly DrawingVisual _imlec = new();
     private readonly VisualCollection _cocuklar;
     private readonly Dictionary<long, BitmapSource> _resimler = new();
+    private readonly HashSet<long> _olmayanResimler = new();
+    private HashSet<long> _yuklenenResimler = new();
     private CancellationTokenSource? _resimIptal;
     private bool _yenilenecek;
     private bool _surukle;
@@ -84,6 +86,8 @@ internal sealed class ZamanCizelgesi : FrameworkElement
     {
         _resimIptal?.Cancel();
         _resimler.Clear();
+        _olmayanResimler.Clear();
+        _yuklenenResimler = new HashSet<long>();
         if (Dalga is not null)
         {
             Dalga.Guncellendi -= DalgaGuncellendi;
@@ -352,8 +356,9 @@ internal sealed class ZamanCizelgesi : FrameworkElement
             return;
         }
 
-        var istenen = ResimYerleri().Select(r => r.T).Where(t => !_resimler.ContainsKey(ResimAnahtari(t))).ToList();
-        if (istenen.Count == 0)
+        var istenen = ResimYerleri().Select(r => r.T).Where(t => !_resimler.ContainsKey(ResimAnahtari(t)) && !_olmayanResimler.Contains(ResimAnahtari(t))).ToList();
+        // Çizelge başka bir nedenle (ses dalgası, seçim) yeniden çizildiyse süren yükleme baştan başlatılmaz.
+        if (istenen.Count == 0 || istenen.All(t => _yuklenenResimler.Contains(ResimAnahtari(t))))
         {
             return;
         }
@@ -361,6 +366,8 @@ internal sealed class ZamanCizelgesi : FrameworkElement
         _resimIptal?.Cancel();
         var cts = new CancellationTokenSource();
         _resimIptal = cts;
+        var yuklenen = new HashSet<long>(istenen.Select(ResimAnahtari));
+        _yuklenenResimler = yuklenen;
         var v = Video;
         var (rw, rh) = ResimBoyu();
         var dpi = VisualTreeHelper.GetDpi(this);
@@ -387,28 +394,32 @@ internal sealed class ZamanCizelgesi : FrameworkElement
                 {
                     return;
                 }
-                catch (Exception ex) when (ex is MotorHatasi or IOException)
+                catch (Exception ex) when (ex is VideoHatasi or MotorHatasi or IOException)
                 {
                     Gunluk.Yaz("Küçük resim: " + ex.Message);
                 }
 
-                if (r is null)
-                {
-                    continue;
-                }
-
                 _ = Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    if (ReferenceEquals(Video, v))
+                    if (!ReferenceEquals(Video, v))
                     {
-                        _resimler[ResimAnahtari(t)] = r;
-                        if (_resimler.Count > 600)
-                        {
-                            _resimler.Clear();
-                        }
-
-                        TabaniCiz();
+                        return;
                     }
+
+                    yuklenen.Remove(ResimAnahtari(t));
+                    if (r is null)
+                    {
+                        _olmayanResimler.Add(ResimAnahtari(t)); // çözülemeyen yer her çizimde yeniden denenmez
+                        return;
+                    }
+
+                    if (_resimler.Count > 600)
+                    {
+                        _resimler.Clear();
+                    }
+
+                    _resimler[ResimAnahtari(t)] = r;
+                    TabaniCiz();
                 }));
             }
         });

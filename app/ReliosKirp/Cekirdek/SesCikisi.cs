@@ -17,6 +17,7 @@ internal sealed class SesCikisi : IDisposable
     private readonly IntPtr[] _basliklar = new IntPtr[TamponSayisi];
     private readonly IntPtr[] _veriler = new IntPtr[TamponSayisi];
     private readonly bool[] _yazildi = new bool[TamponSayisi];
+    private readonly object _kilit = new();
     private IntPtr _aygit;
     private long _sarmaOnce;
     private uint _sonKonum;
@@ -65,35 +66,108 @@ internal sealed class SesCikisi : IDisposable
     {
         get
         {
-            if (_kapali)
+            lock (_kilit)
             {
-                return 0;
-            }
+                if (_kapali)
+                {
+                    return _sarmaOnce + _sonKonum;
+                }
 
-            var t = new MmTime { Tur = 2 }; // TIME_SAMPLES
-            if (waveOutGetPosition(_aygit, ref t, (uint)Marshal.SizeOf<MmTime>()) != 0 || (t.Tur != 2 && t.Tur != 4))
-            {
-                return _sarmaOnce + _sonKonum;
-            }
+                var t = new MmTime { Tur = 2 }; // TIME_SAMPLES
+                if (waveOutGetPosition(_aygit, ref t, (uint)Marshal.SizeOf<MmTime>()) != 0 || (t.Tur != 2 && t.Tur != 4))
+                {
+                    return _sarmaOnce + _sonKonum;
+                }
 
-            if (t.Tur == 4)
-            {
-                t.Deger /= KareBayt; // aygıt örnek yerine bayt verdi
-            }
+                if (t.Tur == 4)
+                {
+                    t.Deger /= KareBayt; // aygıt örnek yerine bayt verdi
+                }
 
-            if (t.Deger < _sonKonum && _sonKonum - t.Deger > 0x80000000u)
-            {
-                _sarmaOnce += 0x100000000L;
-            }
+                if (t.Deger < _sonKonum && _sonKonum - t.Deger > 0x80000000u)
+                {
+                    _sarmaOnce += 0x100000000L;
+                }
 
-            _sonKonum = t.Deger;
-            return _sarmaOnce + t.Deger;
+                _sonKonum = t.Deger;
+                return _sarmaOnce + t.Deger;
+            }
         }
     }
 
-    public void Baslat() => _ = waveOutRestart(_aygit);
+    public void Baslat()
+    {
+        lock (_kilit)
+        {
+            if (!_kapali)
+            {
+                _ = waveOutRestart(_aygit);
+            }
+        }
+    }
 
-    /// <summary>Akıştaki sesi (48 kHz s16le stereo) çalar; akış bitince ya da iptal edilince döner.</summary>
+    /// <summary>i. tampon kullanılabilir mi (çalınması bittiyse başlığı bırakılır); ses kapandıysa null.</summary>
+    private bool? Bosaldi(int i)
+    {
+        lock (_kilit)
+        {
+            if (_kapali)
+            {
+                return null;
+            }
+
+            if (_yazildi[i])
+            {
+                if ((unchecked((uint)Marshal.ReadInt32(_basliklar[i], 24)) & WhdrDone) == 0)
+                {
+                    return false;
+                }
+
+                _ = waveOutUnprepareHeader(_aygit, _basliklar[i], BaslikBoyu);
+                _yazildi[i] = false;
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>Sesi i. tampona koyup çalma sırasına verir. Ses kapandıysa ya da aygıt almadıysa false.</summary>
+    private bool Yaz(int i, byte[] ses, int n)
+    {
+        lock (_kilit)
+        {
+            if (_kapali)
+            {
+                return false;
+            }
+
+            Marshal.Copy(ses, 0, _veriler[i], n);
+            var b = _basliklar[i];
+            Marshal.WriteIntPtr(b, 0, _veriler[i]);
+            Marshal.WriteInt32(b, 8, n);
+            Marshal.WriteInt32(b, 12, 0);
+            Marshal.WriteInt64(b, 16, 0);
+            Marshal.WriteInt32(b, 24, 0);
+            Marshal.WriteInt32(b, 28, 0);
+            Marshal.WriteInt64(b, 32, 0);
+            Marshal.WriteInt64(b, 40, 0);
+            if (waveOutPrepareHeader(_aygit, b, BaslikBoyu) != 0)
+            {
+                return false;
+            }
+
+            if (waveOutWrite(_aygit, b, BaslikBoyu) != 0)
+            {
+                _ = waveOutUnprepareHeader(_aygit, b, BaslikBoyu);
+                return false;
+            }
+
+            _yazildi[i] = true;
+            return true;
+        }
+    }
+
+    /// <summary>Akıştaki sesi (48 kHz s16le stereo) çalar; akış bitince, iptal edilince ya da ses kapatılınca döner.</summary>
     public async Task CalAsync(Stream akis, Action? ilkTampon, CancellationToken iptal)
     {
         var yerel = new byte[TamponOrnek * KareBayt];
@@ -104,20 +178,15 @@ internal sealed class SesCikisi : IDisposable
             for (var i = 0; i < TamponSayisi && !bitti; i++)
             {
                 // Tampon boşalana kadar bekle.
-                while (_yazildi[i] && (unchecked((uint)Marshal.ReadInt32(_basliklar[i], 24)) & WhdrDone) == 0)
+                bool? bos;
+                while ((bos = Bosaldi(i)) == false)
                 {
-                    if (iptal.IsCancellationRequested)
-                    {
-                        return;
-                    }
-
-                    await Task.Delay(5).ConfigureAwait(false);
+                    await Task.Delay(5, iptal).ConfigureAwait(false);
                 }
 
-                if (_yazildi[i])
+                if (bos is null)
                 {
-                    _ = waveOutUnprepareHeader(_aygit, _basliklar[i], BaslikBoyu);
-                    _yazildi[i] = false;
+                    return;
                 }
 
                 var n = 0;
@@ -139,28 +208,11 @@ internal sealed class SesCikisi : IDisposable
                     break;
                 }
 
-                Marshal.Copy(yerel, 0, _veriler[i], n);
-                var b = _basliklar[i];
-                Marshal.WriteIntPtr(b, 0, _veriler[i]);
-                Marshal.WriteInt32(b, 8, n);
-                Marshal.WriteInt32(b, 12, 0);
-                Marshal.WriteInt64(b, 16, 0);
-                Marshal.WriteInt32(b, 24, 0);
-                Marshal.WriteInt32(b, 28, 0);
-                Marshal.WriteInt64(b, 32, 0);
-                Marshal.WriteInt64(b, 40, 0);
-                if (waveOutPrepareHeader(_aygit, b, BaslikBoyu) != 0)
+                if (!Yaz(i, yerel, n))
                 {
                     return;
                 }
 
-                if (waveOutWrite(_aygit, b, BaslikBoyu) != 0)
-                {
-                    _ = waveOutUnprepareHeader(_aygit, b, BaslikBoyu);
-                    return;
-                }
-
-                _yazildi[i] = true;
                 if (ilk && (i == TamponSayisi - 1 || bitti))
                 {
                     ilk = false;
@@ -177,36 +229,40 @@ internal sealed class SesCikisi : IDisposable
         // Kalanlar çalınsın.
         for (var i = 0; i < TamponSayisi; i++)
         {
-            while (_yazildi[i] && (unchecked((uint)Marshal.ReadInt32(_basliklar[i], 24)) & WhdrDone) == 0 && !iptal.IsCancellationRequested)
+            while (Bosaldi(i) == false)
             {
-                await Task.Delay(10).ConfigureAwait(false);
+                await Task.Delay(10, iptal).ConfigureAwait(false);
             }
         }
     }
 
     public void Dispose()
     {
-        if (_kapali)
+        // Çalan iş parçacığı o sırada tampona yazıyor olabilir: bellek ancak kilit alınınca bırakılır, sonra kimse dokunmaz.
+        lock (_kilit)
         {
-            return;
-        }
-
-        _kapali = true;
-        _ = waveOutReset(_aygit);
-        for (var i = 0; i < TamponSayisi; i++)
-        {
-            if (_yazildi[i])
+            if (_kapali)
             {
-                _ = waveOutUnprepareHeader(_aygit, _basliklar[i], BaslikBoyu);
+                return;
             }
-        }
 
-        _ = waveOutClose(_aygit);
-        _aygit = IntPtr.Zero;
-        for (var i = 0; i < TamponSayisi; i++)
-        {
-            Marshal.FreeHGlobal(_basliklar[i]);
-            Marshal.FreeHGlobal(_veriler[i]);
+            _kapali = true;
+            _ = waveOutReset(_aygit);
+            for (var i = 0; i < TamponSayisi; i++)
+            {
+                if (_yazildi[i])
+                {
+                    _ = waveOutUnprepareHeader(_aygit, _basliklar[i], BaslikBoyu);
+                }
+            }
+
+            _ = waveOutClose(_aygit);
+            _aygit = IntPtr.Zero;
+            for (var i = 0; i < TamponSayisi; i++)
+            {
+                Marshal.FreeHGlobal(_basliklar[i]);
+                Marshal.FreeHGlobal(_veriler[i]);
+            }
         }
     }
 

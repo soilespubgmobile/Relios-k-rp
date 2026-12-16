@@ -30,6 +30,7 @@ internal sealed partial class AnaPencere
     private bool _kaydediliyor;
     private bool _kaydedildi;
     private CancellationTokenSource? _kayitIptal;
+    private bool _kapanacak;
     private string? _sonKayit;
 
     internal bool Kaydediliyor => _kaydediliyor;
@@ -106,6 +107,7 @@ internal sealed partial class AnaPencere
         var durdu = false;
         long toplam = 0;
         var saat = System.Diagnostics.Stopwatch.StartNew();
+        string? dogrulanmamis = null;
         Gunluk.Yaz("Kayıt başladı: " + liste.Count.ToString(CultureInfo.InvariantCulture) + " parça → " + klasor);
         try
         {
@@ -147,11 +149,13 @@ internal sealed partial class AnaPencere
                         }
                     });
                     var sonuc = await Kesim.KesAsync(v, plan, hedef, ilerleme, cts.Token);
+                    dogrulanmamis = sonuc.Yol;
                     k.Oran = null;
                     k.Metin = "Doğrulanıyor";
                     k.Yol = sonuc.Yol;
                     ParcaListesiniYaz();
                     var d = await Dogrulama.DogrulaAsync(v, plan, sonuc.Yol, cts.Token);
+                    dogrulanmamis = null;
                     foreach (var a in d.Ayrinti)
                     {
                         Gunluk.Yaz("  " + a);
@@ -192,16 +196,32 @@ internal sealed partial class AnaPencere
                     k.Metin = "Durduruldu";
                     k.Renk = "Yazi3";
                     k.Yol = null;
+                    if (dogrulanmamis is not null)
+                    {
+                        Cikti.Sil(dogrulanmamis); // doğrulama yarıda kaldı: doğrulanmamış parça geride bırakılmaz
+                        dogrulanmamis = null;
+                    }
                 }
-                catch (Exception ex) when (ex is VideoHatasi or MotorHatasi or DogrulamaHatasi or IOException or UnauthorizedAccessException)
+                catch (Exception ex)
                 {
+                    // Beklenmedik bir hata da olsa parça "sürüyor" görünmez, öteki parçalar kaydedilir.
                     hata++;
                     k.Suruyor = false;
                     k.Oran = null;
+                    k.Yol = null;
                     k.Renk = "Fark";
                     k.Metin = "Kaydedilemedi";
-                    k.Ayrinti = ex.Message;
-                    Gunluk.Yaz("Parça " + (i + 1).ToString(CultureInfo.InvariantCulture) + " kaydedilemedi: " + ex.Message);
+                    k.Ayrinti = ex is VideoHatasi or MotorHatasi or DogrulamaHatasi or IOException or UnauthorizedAccessException
+                        ? ex.Message
+                        : "Beklenmedik bir hata oldu: " + ex.Message;
+                    if (dogrulanmamis is not null)
+                    {
+                        k.Yol = Cikti.DogrulanamayaniSakla(dogrulanmamis);
+                        k.Ayrinti += "\nDosya silinmedi: " + Path.GetFileName(k.Yol);
+                        dogrulanmamis = null;
+                    }
+
+                    Gunluk.Yaz("Parça " + (i + 1).ToString(CultureInfo.InvariantCulture) + " kaydedilemedi: " + ex.GetType().Name + ": " + ex.Message);
                 }
 
                 ParcaListesiniYaz();
@@ -241,6 +261,12 @@ internal sealed partial class AnaPencere
         _klasorDugme.Visibility = _sonKayit is not null && tamam > 0 ? Visibility.Visible : Visibility.Collapsed;
         Gunluk.Yaz("Kayıt bitti: " + metin);
         Durumlar();
+        if (_kapanacak)
+        {
+            // Pencere kayıt sürerken kapatılmıştı: yarım dosya silindikten sonra kapanır.
+            _ = Dispatcher.BeginInvoke(new Action(Close));
+        }
+
         return hata == 0 && !durdu;
     }
 

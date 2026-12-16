@@ -11,8 +11,12 @@ namespace ReliosKirp.Arayuz;
 /// <summary>Video açma, önizleme, oynatma, işaretleme ve parça listesi.</summary>
 internal sealed partial class AnaPencere
 {
+    private CancellationTokenSource? _acmaIptal;
     private CancellationTokenSource? _kareIptal;
     private int _kareIstek;
+    private int _kareKusak;
+    private long? _siradakiKare;
+    private Task? _kareIsi;
     private double? _bekleyenHizli;
     private bool _hizliCalisiyor;
     private CancellationTokenSource? _anahtarIptal;
@@ -84,9 +88,9 @@ internal sealed partial class AnaPencere
 
         _oynatici.Durdur();
         CizimiBirak();
-        _videoIptal?.Cancel();
+        _acmaIptal?.Cancel();
         var cts = new CancellationTokenSource();
-        _videoIptal = cts;
+        _acmaIptal = cts;
         EkranYazisi("Video açılıyor…");
         Video v;
         try
@@ -97,11 +101,15 @@ internal sealed partial class AnaPencere
         {
             return false;
         }
-        catch (Exception ex) when (ex is VideoHatasi or MotorHatasi or IOException or UnauthorizedAccessException)
+        catch (Exception ex)
         {
-            EkranYazisi(null);
-            Gunluk.Yaz("Video açılamadı: " + yol + " | " + ex.Message);
-            Kutu.Goster(this, "Video açılamadı", ex.Message, uyari: true);
+            if (ReferenceEquals(cts, _acmaIptal))
+            {
+                EkranYazisi(null);
+            }
+
+            Gunluk.Yaz("Video açılamadı: " + yol + " | " + ex.GetType().Name + ": " + ex.Message);
+            Kutu.Goster(this, "Video açılamadı", ex is VideoHatasi or MotorHatasi or IOException or UnauthorizedAccessException ? ex.Message : "Video okunamadı.", uyari: true);
             return false;
         }
 
@@ -110,6 +118,20 @@ internal sealed partial class AnaPencere
             return false;
         }
 
+        if (_kaydediliyor)
+        {
+            EkranYazisi(null); // bu arada kayıt başladı: açık video yerinde kalır
+            return false;
+        }
+
+        // Yeni video açıldı: eskisinin arkada süren işleri (ses dalgası, kareler) bırakılır.
+        _videoIptal?.Cancel();
+        _videoIptal = cts;
+        _kareIptal?.Cancel();
+        ++_kareIstek;
+        ++_kareKusak;
+        _siradakiKare = null;
+        _bekleyenHizli = null;
         _v = v;
         _dizin = new KareDizini(v);
         _dalga = new SesDalgasi();
@@ -139,8 +161,29 @@ internal sealed partial class AnaPencere
         _ = DalgaOkuAsync(v, cts.Token);
         _ = AnahtarlariOkuAsync();
         await ilk;
-        EkranYazisi(null);
+        if (ReferenceEquals(v, _v))
+        {
+            // Motorun çözemediği (çok eski ya da alışılmadık) bir kodekte bile kesme ve doğrulama çalışır; yalnızca önizleme olmaz.
+            EkranYazisi(_bitmap is null ? "Bu videonun görüntüsü önizlenemiyor (" + KodekAdi(v.Kodek) + ")." : null);
+        }
+
         return true;
+    }
+
+    /// <summary>Düğme ve tuşlardan başlatılan işler: motor o an okuyamazsa pencere etkilenmez, günlüğe yazılır.</summary>
+    private static async Task Guvenle(Task islem)
+    {
+        try
+        {
+            await islem;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is VideoHatasi or MotorHatasi or IOException)
+        {
+            Gunluk.Hata("Pencere", ex);
+        }
     }
 
     private async Task DalgaOkuAsync(Video v, CancellationToken iptal)
@@ -158,7 +201,7 @@ internal sealed partial class AnaPencere
         catch (OperationCanceledException)
         {
         }
-        catch (Exception ex) when (ex is MotorHatasi or IOException)
+        catch (Exception ex) when (ex is VideoHatasi or MotorHatasi or IOException)
         {
             Gunluk.Yaz("Ses dalgası okunamadı: " + ex.Message);
         }
@@ -336,24 +379,46 @@ internal sealed partial class AnaPencere
             _konum = v.Saniye(d);
             _cizelge.KonumAyarla(_konum);
             ZamanYaz();
-            var (w, h) = OnizlemeBoyu();
-            var kare = await Kareler.AlAsync(v, d, w, h, false, cts.Token);
-            if (istek != _kareIstek || !ReferenceEquals(v, _v))
+            _siradakiKare = d;
+            if (_kareIsi is null || _kareIsi.IsCompleted)
             {
-                return;
+                _kareIsi = KareleriGosterAsync();
             }
 
-            if (kare is not null)
-            {
-                KareyiGoster(kare);
-            }
+            await _kareIsi;
         }
         catch (OperationCanceledException)
         {
         }
-        catch (Exception ex) when (ex is MotorHatasi or IOException)
+        catch (Exception ex) when (ex is VideoHatasi or MotorHatasi or IOException)
         {
             Gunluk.Yaz("Kare gösterilemedi: " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// İstenen son kareyi gösterir. Kareler hızlı istenirse (ok tuşu basılı tutulunca) çözülmekte olan bitirilip gösterilir, sonra en
+    /// son istenene geçilir: ekran tuş bırakılana kadar donmaz.
+    /// </summary>
+    private async Task KareleriGosterAsync()
+    {
+        while (_siradakiKare is long d && _v is { } v)
+        {
+            _siradakiKare = null;
+            var kusak = _kareKusak;
+            var (w, h) = OnizlemeBoyu();
+            try
+            {
+                var kare = await Kareler.AlAsync(v, d, w, h, false, CancellationToken.None);
+                if (kare is not null && kusak == _kareKusak && ReferenceEquals(v, _v))
+                {
+                    KareyiGoster(kare);
+                }
+            }
+            catch (Exception ex) when (ex is MotorHatasi or IOException)
+            {
+                Gunluk.Yaz("Kare gösterilemedi: " + ex.Message);
+            }
         }
     }
 
@@ -367,6 +432,8 @@ internal sealed partial class AnaPencere
 
         _kareIptal?.Cancel();
         ++_kareIstek;
+        ++_kareKusak;
+        _siradakiKare = null;
         _konum = Math.Max(0, Math.Min(_cizelge.Sure, t));
         _konumDamga = null;
         _cizelge.KonumAyarla(_konum);
@@ -387,10 +454,12 @@ internal sealed partial class AnaPencere
             {
                 _bekleyenHizli = null;
                 var (w, h) = OnizlemeBoyu();
+                var kusak = _kareKusak;
                 try
                 {
                     var kare = await Kareler.AlAsync(v, v.Damga(t), w, h, true, CancellationToken.None);
-                    if (kare is not null && ReferenceEquals(v, _v) && !_oynatici.Oynuyor)
+                    // Sürüklerken gelen her kare gösterilir; bırakılınca (tam kare istenince) geç kalan hızlı kare onun üstüne yazmaz.
+                    if (kare is not null && ReferenceEquals(v, _v) && !_oynatici.Oynuyor && (kusak == _kareKusak || _konumDamga is null))
                     {
                         KareyiGoster(kare);
                     }
@@ -427,6 +496,7 @@ internal sealed partial class AnaPencere
         else
         {
             _bekleyenHizli = null;
+            ++_kareKusak;
             _ = GitAsync(t);
         }
     }
@@ -453,7 +523,7 @@ internal sealed partial class AnaPencere
         catch (OperationCanceledException)
         {
         }
-        catch (Exception ex) when (ex is MotorHatasi or IOException)
+        catch (Exception ex) when (ex is VideoHatasi or MotorHatasi or IOException)
         {
             Gunluk.Yaz("Anahtar kareler okunamadı: " + ex.Message);
         }
@@ -518,6 +588,8 @@ internal sealed partial class AnaPencere
 
         _kareIptal?.Cancel();
         ++_kareIstek;
+        ++_kareKusak;
+        _siradakiKare = null;
         _bekleyenHizli = null;
         var (w, h) = OnizlemeBoyu();
         // Oynatırken önizleme biraz küçük çözülür (işlemciyi yormasın).
@@ -564,6 +636,7 @@ internal sealed partial class AnaPencere
         if (kare is not null)
         {
             KareyiGoster(kare);
+            _oynatici.Birak(kare);
         }
 
         if (_oynatici.Oynuyor)
@@ -612,35 +685,50 @@ internal sealed partial class AnaPencere
     internal async Task KareAdimAsync(int yon)
     {
         var d = await SuAnkiKareAsync();
-        if (d is null || _v is null || _dizin is null)
+        var v = _v;
+        var dizin = _dizin;
+        if (d is null || v is null || dizin is null)
         {
             return;
         }
 
-        var t = _v.Saniye(d.Value);
-        await _dizin.HazirlaAsync(t + yon * 0.5, CancellationToken.None);
-        var yeni = yon > 0 ? _dizin.Sonraki(d.Value) : _dizin.Onceki(d.Value);
+        await dizin.HazirlaAsync(v.Saniye(d.Value) + yon * 0.5, CancellationToken.None);
+        // Okuma sürerken başka bir adım atıldıysa onun geldiği yerden, video değiştiyse hiç.
+        if (!ReferenceEquals(v, _v) || _oynatici.Oynuyor)
+        {
+            return;
+        }
+
+        var buradan = _konumDamga ?? d.Value;
+        var yeni = yon > 0 ? dizin.Sonraki(buradan) : dizin.Onceki(buradan);
         if (yeni is not null)
         {
-            await GitAsync(_v.Saniye(yeni.Value));
+            await GitAsync(v.Saniye(yeni.Value));
         }
     }
 
     internal async Task AnahtarAdimAsync(int yon)
     {
         var d = await SuAnkiKareAsync();
-        if (d is null || _v is null || _dizin is null)
+        var v = _v;
+        var dizin = _dizin;
+        if (d is null || v is null || dizin is null)
         {
             return;
         }
 
         long? yeni = null;
-        var t = _v.Saniye(d.Value);
+        var t = v.Saniye(d.Value);
         // Anahtar kare uzakta olabilir: aranan yön genişletilerek okunur.
         foreach (var adim in new[] { 10.0, 30.0, 120.0, 600.0 })
         {
-            await _dizin.HazirlaAraligiAsync(yon > 0 ? t : Math.Max(0, t - adim), yon > 0 ? t + adim : t, CancellationToken.None);
-            yeni = yon > 0 ? _dizin.SonrakiAnahtar(d.Value) : _dizin.OncekiAnahtar(d.Value);
+            await dizin.HazirlaAraligiAsync(yon > 0 ? t : Math.Max(0, t - adim), yon > 0 ? t + adim : t, CancellationToken.None, enCok: 600);
+            if (!ReferenceEquals(v, _v) || _oynatici.Oynuyor)
+            {
+                return;
+            }
+
+            yeni = yon > 0 ? dizin.SonrakiAnahtar(d.Value) : dizin.OncekiAnahtar(d.Value);
             if (yeni is not null || (yon < 0 && t - adim <= 0) || (yon > 0 && t + adim >= _cizelge.Sure))
             {
                 break;
@@ -649,7 +737,7 @@ internal sealed partial class AnaPencere
 
         if (yeni is not null)
         {
-            await GitAsync(_v.Saniye(yeni.Value));
+            await GitAsync(v.Saniye(yeni.Value));
         }
         else
         {
@@ -679,14 +767,21 @@ internal sealed partial class AnaPencere
     internal async Task CikisIsaretleAsync()
     {
         var d = await SuAnkiKareAsync();
-        if (d is null || _v is null || _dizin is null || _kaydediliyor)
+        var v = _v;
+        var dizin = _dizin;
+        if (d is null || v is null || dizin is null || _kaydediliyor)
         {
             return;
         }
 
-        await _dizin.HazirlaAsync(_v.Saniye(d.Value) + 0.5, CancellationToken.None);
+        await dizin.HazirlaAsync(v.Saniye(d.Value) + 0.5, CancellationToken.None);
+        if (!ReferenceEquals(v, _v) || _kaydediliyor)
+        {
+            return;
+        }
+
         // Bitiş, imlecin üstündeki kareyi de içerir: parçanın sonu bir sonraki karenin başıdır.
-        _cikis = _dizin.Sonraki(d.Value) ?? _v.SonDamga;
+        _cikis = dizin.Sonraki(d.Value) ?? v.SonDamga;
         if (_giris is not null && _giris >= _cikis)
         {
             _giris = null;
@@ -883,10 +978,10 @@ internal sealed partial class AnaPencere
                 OynatDurdur();
                 break;
             case Key.Left:
-                _ = shift ? AnahtarAdimAsync(-1) : KareAdimAsync(-1);
+                _ = Guvenle(shift ? AnahtarAdimAsync(-1) : KareAdimAsync(-1));
                 break;
             case Key.Right:
-                _ = shift ? AnahtarAdimAsync(1) : KareAdimAsync(1);
+                _ = Guvenle(shift ? AnahtarAdimAsync(1) : KareAdimAsync(1));
                 break;
             case Key.Home:
                 Git(0);
@@ -895,10 +990,10 @@ internal sealed partial class AnaPencere
                 Git(_cizelge.Sure);
                 break;
             case Key.I:
-                _ = GirisIsaretleAsync();
+                _ = Guvenle(GirisIsaretleAsync());
                 break;
             case Key.O:
-                _ = CikisIsaretleAsync();
+                _ = Guvenle(CikisIsaretleAsync());
                 break;
             case Key.Enter:
                 ParcaEkle();

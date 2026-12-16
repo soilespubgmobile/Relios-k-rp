@@ -141,15 +141,86 @@ internal static class BirimDenetimleri
         Hatali(r, () => Dogrulama.Karsilastir(new List<Paket> { P(0, "b"), P(1, "x") }, kaynak, "görüntü"), "değişmiş paket yakalanıyor");
         Hatali(r, () => Dogrulama.Karsilastir(new List<Paket> { P(0, "c"), P(1, "d") }, kaynak, "görüntü", sonaKadar: true), "sona kadar gitmeyen yakalanıyor");
         Hatali(r, () => Dogrulama.Karsilastir(new List<Paket>(), kaynak, "görüntü"), "boş çıktı yakalanıyor");
-        var ses = new byte[48000 * 4];
-        new Random(5).NextBytes(ses);
-        var kayik = new byte[ses.Length];
-        Array.Copy(ses, 0, kayik, 8, ses.Length - 8);
-        r.Esit(Dogrulama.Hizala(ses, (byte[])ses.Clone()), 0, "ses aynı (kayma 0)");
-        r.Esit(Dogrulama.Hizala(ses, kayik), 2, "ses 2 örnek kayık bulunuyor");
-        var farkli = (byte[])ses.Clone();
-        farkli[20000] ^= 0x55;
-        r.Dogru(Dogrulama.Hizala(ses, farkli) is null, "değişmiş ses yakalanıyor");
+        // İstenen karelerin hepsi parçada mı (B-kareli sıra: 0 30 10 20 | 60 40 50; istenen 30-59 arası).
+        var sirali = new[] { 0L, 30, 10, 20, 60, 40, 50, 90, 70, 80 }.Select(x => new Paket(x, x, x == 0)).ToList();
+        var istek = new KesimPlani { BasDamga = 30, BitDamga = 60 };
+        Dogrulama.IstenenlerVarMi(sirali, 0, 7, istek);
+        r.Dogru(true, "işaretlenen bütün kareler parçada");
+        Hatali(r, () => Dogrulama.IstenenlerVarMi(sirali, 2, 5, istek), "başındaki kare eksik parça yakalanıyor");
+        Hatali(r, () => Dogrulama.IstenenlerVarMi(sirali, 0, 6, istek), "sonundaki kare eksik parça yakalanıyor");
+        Hamlar(r);
+        SesHizasi(r);
+    }
+
+    private static (bool Ayni, long Kare, bool Surdu) Ornekler(byte[] a, byte[] b, int pay)
+    {
+        var k = new OrnekKarsilastirici(8, pay);
+        k.CalistirAsync(new MemoryStream(a), new MemoryStream(b), CancellationToken.None).GetAwaiter().GetResult();
+        return (k.Ayni, k.Kare, k.AsilSurdu);
+    }
+
+    /// <summary>Sıkıştırılmamış sesin karşılaştırılması (kare 8 bayt: 2 kanal, 32 bit).</summary>
+    private static void Hamlar(Rapor r)
+    {
+        var rnd = new Random(5);
+        byte[] Gurultu(int kare)
+        {
+            var t = new byte[kare * 8];
+            rnd.NextBytes(t);
+            return t;
+        }
+
+        byte[] Ekle(params byte[][] l) => l.SelectMany(x => x).ToArray();
+        var ses = Gurultu(50000);
+        r.Esit(Ornekler(ses, ses, 4), (true, 50000L, false), "ham ses aynı");
+        r.Esit(Ornekler(ses, Ekle(Gurultu(3), ses), 4), (true, 50000L, false), "ham ses 3 örnek kayık bulunuyor");
+        r.Dogru(!Ornekler(ses, Ekle(Gurultu(6), ses), 4).Ayni, "paydan fazla kayma yakalanıyor");
+        var bozuk = (byte[])ses.Clone();
+        bozuk[bozuk.Length - 1] ^= 0x55;
+        r.Dogru(!Ornekler(ses, bozuk, 4).Ayni, "son örneği değişmiş ham ses yakalanıyor");
+        r.Dogru(!Ornekler(Ekle(ses, Gurultu(1)), ses, 4).Ayni, "aslında olmayan örnek yakalanıyor");
+        var sessiz = new byte[40000 * 8];
+        r.Esit(Ornekler(Ekle(sessiz, ses), Ekle(new byte[3 * 8], sessiz, ses), 4), (true, 90000L, false), "sessizlikle başlayan ham sesin kayması sonradan bulunuyor");
+        r.Dogru(!Ornekler(Ekle(sessiz, ses), Ekle(new byte[7 * 8], sessiz, ses), 4).Ayni, "sessizlikten sonra paydan fazla kayma yakalanıyor");
+        r.Dogru(Ornekler(ses, Ekle(ses, Gurultu(24000)), 4) is { Ayni: true, Surdu: true }, "aslında sesin sürdüğü görülüyor");
+        var tam = true;
+        foreach (var n in new[] { 1, 7, 16383, 16384, 16385, 32768, 32769, 60001 })
+        {
+            var x = Gurultu(n);
+            tam &= Ornekler(x, Ekle(Gurultu(2), x, Gurultu(9)), 4) == (true, (long)n, false) && Ornekler(x, Ekle(x, Gurultu(6000)), 4) == (true, (long)n, true);
+        }
+
+        r.Dogru(tam, "ham ses: blok sınırlarındaki boylar");
+        r.Esit(Ornekler(new byte[0], ses, 4), (true, 0L, true), "boş çıktı: aslında ses sürüyor");
+    }
+
+    /// <summary>Ses paketlerinin zamanı, başı ve sonu (AAC, 48 kHz; parça 2. saniyeden 1 saniye).</summary>
+    private static void SesHizasi(Rapor r)
+    {
+        Video V() 
+        {
+            var v = new Video { KapAdi = "mov,mp4,m4a,3gp,3g2,mj2", Tb = new ZamanTabani(1, 15360), IlkDamga = 0, SonDamga = 15360 * 10 };
+            v.Sesler.Add(new SesIzi { Kodek = "aac", Profil = "LC", Hz = 48000, Kanal = 2, Tb = new ZamanTabani(1, 48000) });
+            return v;
+        }
+
+        var p = new KesimPlani { BasDamga = 30720, BitDamga = 46080, SureUs = 1_000_000 };
+        var kaynak = Enumerable.Range(0, 200).Select(i => new Paket(-1024 + i * 1024L, -1024 + i * 1024L, true)).ToList();
+        // 2. saniye = örnek 96000; onu içeren paket 95232'de (sıra 94), bir öncekiyle birlikte sıra 93'ten başlanır; son paket 3. saniyeden önce.
+        List<Paket> Cikti(int ilk, int son, long kay = 0) => kaynak.GetRange(ilk, son - ilk + 1).Select(x => new Paket(x.Pts - 96000 + kay, x.Dts - 96000 + kay, true)).ToList();
+        void Dene(List<Paket> cs, int sira, KesimPlani plan) => Dogrulama.SesiDenetle(V(), plan, 0, new ZamanTabani(1, 48000), cs, kaynak, sira, 2.0, 0, "ses (1. iz)");
+        Dene(Cikti(93, 141), 93, p);
+        Dene(Cikti(94, 141, 1), 94, p);
+        r.Dogru(true, "sesin zamanı, başı ve sonu doğru");
+        Hatali(r, () => Dene(Cikti(93, 141, 5), 93, p), "görüntüye göre 5 örnek kaymış ses yakalanıyor");
+        Hatali(r, () => Dene(Cikti(95, 141), 95, p), "başı eksik ses yakalanıyor");
+        Hatali(r, () => Dene(Cikti(93, 120), 93, p), "sonu eksik ses yakalanıyor");
+        Hatali(r, () => Dene(Cikti(93, 198), 93, new KesimPlani { BasDamga = 30720, SonaKadar = true }), "sona kadar gitmeyen ses yakalanıyor");
+        Dene(Cikti(93, 199), 93, new KesimPlani { BasDamga = 30720, SonaKadar = true });
+        r.Dogru(true, "sona kadar giden ses doğru");
+        r.Dogru(Kesim.SesPayiUs(new SesIzi { Kodek = "aac", Profil = "LC", Hz = 48000 }) is > 42_000 and < 50_000, "AAC'de iki paket önceden başlanıyor");
+        r.Dogru(Kesim.SesPayiUs(new SesIzi { Kodek = "opus", Hz = 48000 }) >= 120_000, "Opus'ta en az 80 ms + bir paket önceden başlanıyor");
+        r.Dogru(Kesim.SesPayiUs(new SesIzi { Kodek = "pcm_s16le", Hz = 48000 }) is > 21_000 and < 30_000, "PCM'de bir paket önceden başlanıyor");
     }
 
     private static void Hatali(Rapor r, Action a, string ad)

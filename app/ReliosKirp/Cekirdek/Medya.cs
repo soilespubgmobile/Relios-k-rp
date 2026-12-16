@@ -128,10 +128,10 @@ internal sealed class KareDizini
         }
     }
 
-    /// <summary>Görünen aralığın bütün pencereleri (zaman çizelgesindeki anahtar kare çizgileri için; en çok 200 sn).</summary>
-    public async Task HazirlaAraligiAsync(double bas, double bit, CancellationToken iptal)
+    /// <summary>Verilen aralığın bütün pencereleri (zaman çizelgesindeki anahtar kare çizgileri, anahtar kare arama); daha uzunsa okunmaz.</summary>
+    public async Task HazirlaAraligiAsync(double bas, double bit, CancellationToken iptal, double enCok = 200)
     {
-        if (bit - bas > 200)
+        if (bit - bas > enCok + 1e-6)
         {
             return;
         }

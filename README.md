@@ -29,6 +29,9 @@ Videodan istediğin parçaları **kayıpsız** kesip ayrı dosyalar olarak kayde
 ## Denetimler (GitHub Actions)
 
 `relios-kirp.yml`: hızlı derleme + birim; motorun derlenmesi (önbellekli); Windows 11 ve Windows 10 benzeri makinelerde birim,
-motor, kesim (17 deneme videosu: H.264 B-kareli, HEVC açık GOP, AV1, VP9, ProRes, MPEG-TS, MKV + Opus, değişken kare hızı,
-çok ses izi, döndürülmüş video … her birinde baştan, ortadan, sondan ve rastgele parçalar; programın kendi doğrulaması ve
-ayrıca çözülen karelerin bağımsız karşılaştırması) ve gerçek pencereyle uçtan uca denetim (ekran görüntüleriyle).
+motor, kesim (26 deneme videosu: H.264 B-kareli, HEVC açık GOP, AV1, VP9, ProRes, MPEG-TS, MKV + Opus, değişken kare hızı,
+çok ses izi, döndürülmüş video, AVI, FLV, MPEG-2, parçalı MP4, geç başlayan ses … her birinde baştan, ortadan, sondan, tam anahtar
+kareden ve rastgele parçalar; programın kendi doğrulaması, ayrıca çözülen karelerin ve MOV / MP4'te bütün ses izlerinin her
+örneğinin bağımsız karşılaştırması) ve gerçek pencereyle uçtan uca denetim (ekran görüntüleriyle).
+
+Geliştirirken yerelde (Linux) denemek için: `yerel/` (motorun aynısı, kesim denetimleri, pencere kodu dahil tip denetimi).
