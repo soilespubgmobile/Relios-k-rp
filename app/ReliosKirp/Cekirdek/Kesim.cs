@@ -230,6 +230,8 @@ internal static class Kesim
         var arg = new List<string> { "-hide_banner", "-nostdin", "-loglevel", "warning", "-progress", "pipe:1", "-nostats" };
         // Konum 0 ise "-ss" verilmez: dizinsiz kaplarda motor başa dönemeyip baştaki saniyeleri atlayabiliyor.
         var konum = bastan ? 0 : p.SeekUs;
+        // Damgası eksik paket (MPEG-PS) olduğu gibi kopyalanırsa kap yazamaz ("Timestamps are unset"): motor onu doldurur.
+        arg.AddRange(v.GirdiAyari);
         if (konum > 0)
         {
             arg.AddRange(new[] { "-ss", Arguman.Mikro(konum) });
@@ -239,6 +241,7 @@ internal static class Kesim
         var sesAyri = p.SesEsikUs.Length > 0;
         if (sesAyri)
         {
+            arg.AddRange(v.GirdiAyari);
             if (p.SesSeekUs is not null)
             {
                 arg.AddRange(new[] { "-ss", Arguman.Mikro(p.SesSeekUs.Value) });

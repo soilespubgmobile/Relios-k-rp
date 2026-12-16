@@ -14,6 +14,20 @@ Kullanıcıyla her zaman Türkçe konuş. Kısa ve doğrudan ol. Depo herkese a�
 - 16 Aralık 15:13: "şuana kadar ne yaptıysan GitHub'a yükle, yaptığın her şeyi detaylıca yaz, başka Claude'a geçeceğim". Bu notun
   ve aşağıdaki değişikliklerin yüklenmesi bu istekle yapıldı. Yayın ya da main onayı verilmedi.
 
+## Durum (16 Aralık 2026, 15:45) — önce bunu oku
+- 15:20 kullanıcı: "başka Claude ile bir şeyler yaptım; işine yarayanı al, önce incele". Öbür oturumun b293c3c ve 9ec000a'sı incelendi
+  (kesim, doğrulama, süreç, ses çıkışı, pencere, motor, denetimler, `yerel/` araçları): yanlış bulunmadı, hepsi kaldı. Yerel araçlar kuruldu
+  ve kullanıldı (tip denetimi, motorun Linux eşi, kesim denemesi).
+- **CI 49794957692 (9ec000a), iki Windows'ta:** birim 102 / 102, motor 50 / 50, pencere 43 / 43; kesim 245 / 250. Düşen 5'in hepsi
+  `y_mpeg2.mpg`: **gerçek hata.** MPEG-PS'de bazı karelerin başlığında gösterim damgası yok (bu dosyada 300 paketin 2'si). Program onları
+  çözme damgasıyla dolduruyordu: iki kare aynı damgayı alıyordu (kare dizini 298, çözülen 300) ve o kareleri içeren parça MKV'ye
+  yazılamıyordu ("Timestamps are unset in a packet", kod -22). Yerelde 250 / 250 çıkmasının nedeni: deneme dosyası makineden makineye
+  farklı (mpeg2video iş parçacığı sayısına göre; GitHub'ın 4 çekirdeği 5 iş parçacığı demek, damgasız kare yalnızca onda çıkıyor).
+- **Düzeltme (bu commit):** paketler okunurken ve kesilirken motor eksik damgayı çevresinden doldurur (`-fflags +genpts`;
+  `Video.EksikDamgaDoldur`, `Video.GirdiAyari`). Doldurulan damgalar çözücünün kare zamanlarıyla birebir aynı (300 / 300, denendi).
+  **AVI'de yapılmaz:** orada hiçbir pakette gösterim damgası yok, doldurma her kareyi bir kare kaydırıyor. Deneme dosyası artık
+  `-threads 5` ile üretiliyor (her makinede GitHub'dakiyle bayt bayt aynı). Yerelde: o dosya tamam, 26 videonun 250 denemesi tamam.
+
 ## Durum (16 Aralık 2026, 15:19)
 Program yazılmış durumda; yayımlanmadı. Öğleden sonraki değişiklikler `surum-1.0.0`'a yüklendi, **GitHub'daki sonucu daha görülmedi**.
 
@@ -128,6 +142,8 @@ olmayan kapta parçanın tam önceki anahtar karede başladığı denetleniyor. 
 - Bu ortamda NuGet kapalı: gerçek exe yalnızca GitHub'da derlenir.
 
 ## Öğrenilenler
+- MPEG-PS'de damgasız kare olabilir: `-fflags +genpts` doğru doldurur. AVI'de (damga hiç yok) yanlış doldurur: orada kullanılmaz.
+- Deneme videoları üretildikleri makineye göre değişir (kodlayıcıların iş parçacığı sayısı): yerelde geçen, GitHub'da düşebilir.
 - MOV'da `-ss` görüntünün anahtar karesine gider, ses o karenin **dts**'ine göre konumlanır: B-kare varsa önünde kendiliğinden pay kalır, yoksa
   kalmaz. MKV'de motor B-kareli videoda 130 ms geriye nişan alır, bu yüzden bir önceki anahtar kareye iner.
 - Sıkıştırılmış sesin çözülmüş örnekleri bit bit karşılaştırılmaz (PNS, AC-3, Opus); paketler ve zamanları karşılaştırılır.

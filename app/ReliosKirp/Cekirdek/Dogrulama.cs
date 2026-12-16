@@ -64,7 +64,7 @@ internal static class Dogrulama
         // 1) Görüntü paketleri: kaydedilenin hepsi, aslındaki aynı sıradaki paketlerle bayt bayt aynı. Motor işaretlenen yerden
         // önceki bir anahtar kareden başladığı için aslının okunan aralığı, ilk paket bulunana kadar geriye genişletilir.
         var bit = p.SonaKadar ? double.PositiveInfinity : v.Saniye(Math.Max(p.GercekSon, p.BitDamga)) + 2.5;
-        var cg = await Inceleme.PaketOkuAsync(cikti, "V:0", null, true, iptal).ConfigureAwait(false);
+        var cg = await Inceleme.PaketOkuAsync(cikti, "V:0", null, true, iptal, v.EksikDamgaDoldur).ConfigureAwait(false);
         var (gsay, ilkPts, gsira, kg) = await AraliktaKarsilastirAsync(v, p, cg, bit, -1, "görüntü", iptal, p.SonaKadar).ConfigureAwait(false);
         s.GoruntuPaketi = gsay;
         IstenenlerVarMi(kg, gsira, gsay, p);
@@ -100,7 +100,7 @@ internal static class Dogrulama
                 continue;
             }
 
-            var cs = await Inceleme.PaketOkuAsync(cikti, "a:" + yeri.ToString(CultureInfo.InvariantCulture), null, true, iptal).ConfigureAwait(false);
+            var cs = await Inceleme.PaketOkuAsync(cikti, "a:" + yeri.ToString(CultureInfo.InvariantCulture), null, true, iptal, v.EksikDamgaDoldur).ConfigureAwait(false);
             if (cs.Count == 0)
             {
                 if ((await SesPaketiVarAsync(v, p, i, iptal).ConfigureAwait(false)).Kesin)

@@ -51,7 +51,9 @@ $F -f lavfi -i "$(V 640x360 30 12)" -itsoffset 2.5 -f lavfi -i "$(A 8)" -map 0 -
 $F -f lavfi -i "$(V 640x360 30 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 0 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a libopus -b:a 128k v_opus.mp4
 $F -f lavfi -i "$(V 640x360 30 12)" -f lavfi -i "$(G 44100 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 0 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a libmp3lame -b:a 128k w_mp3.mp4
 $F -f lavfi -i "$(V 640x360 30 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -ar 44100 -b:a 128k x_flv.flv
-$F -f lavfi -i "$(V 640x360 25 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v mpeg2video -q:v 4 -bf 2 -g 15 -pix_fmt yuv420p -c:a mp2 -b:a 192k y_mpeg2.mpg
+# MPEG-PS: 5 iş parçacığıyla kodlanınca iki karenin başlığında gösterim damgası olmaz (gerçek dosyalarda da olur); sabit tutulur ki her
+# makinede aynı dosya çıksın.
+$F -f lavfi -i "$(V 640x360 25 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v mpeg2video -threads 5 -q:v 4 -bf 2 -g 15 -pix_fmt yuv420p -c:a mp2 -b:a 192k y_mpeg2.mpg
 $F -f lavfi -i "$(V 640x360 30 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a pcm_s16le z_pcm.mkv
 printf 'bu bir video değil\n' > r_bozuk.mp4
 rm -f bolumler.txt

@@ -168,7 +168,7 @@ internal static class KesimDenetimleri
                 continue;
             }
 
-            var hepsi = await Inceleme.PaketOkuAsync(yol, "V:0", null, false, CancellationToken.None);
+            var hepsi = await Inceleme.PaketOkuAsync(yol, "V:0", null, false, CancellationToken.None, v.EksikDamgaDoldur);
             var kareler = hepsi.Select(p => p.Pts).Distinct().OrderBy(x => x).ToList();
             var n = kareler.Count;
             var durumlar = new List<(int Bas, int Son)> { (0, Math.Min(n - 1, 40)), (n / 3, n / 2), (Math.Max(0, n - 50), n - 1), (n / 4, n - 1) };

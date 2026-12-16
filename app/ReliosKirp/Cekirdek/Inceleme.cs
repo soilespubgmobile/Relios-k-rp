@@ -106,6 +106,15 @@ internal sealed class Video
     /// <summary>Dizinsiz kap (konuma tam gidilemez; motor güvenli payla daha önceden başlar).</summary>
     public bool Dizinsiz => KapAdi.Split(',').Any(k => k is "mpegts" or "mpegtsraw" or "mpeg" or "mpegvideo" or "flv" or "h264" or "hevc" or "m4v" or "obu" or "ivf");
 
+    /// <summary>
+    /// Gösterim damgası eksik paketler (MPEG-PS'de bazı karelerin başlığında damga yazmaz) çevresindeki paketlerden doldurulur.
+    /// AVI'de hiçbir pakette gösterim damgası yoktur ve doldurma yanlış sonuç verir (her kare bir kare kayar): orada yapılmaz.
+    /// </summary>
+    public bool EksikDamgaDoldur => !KapAdi.Split(',').Any(k => k is "avi");
+
+    /// <summary>Bu videonun (ve kesilen parçasının) okunmasında motora verilen girdi ayarı.</summary>
+    public string[] GirdiAyari => EksikDamgaDoldur ? new[] { "-fflags", "+genpts" } : Array.Empty<string>();
+
     public double Saniye(long damga) => Tb.Saniye(damga - IlkDamga);
 
     public long Damga(double saniye) => IlkDamga + Tb.DamgaYakin(saniye);
@@ -242,10 +251,14 @@ internal static class Inceleme
         var a = v.Tb.Saniye(v.IlkDamga) + Math.Max(0, bas);
         var b = v.Tb.Saniye(v.IlkDamga) + (double.IsInfinity(bit) || bit > v.Saniye(v.SonDamga) + 3600 ? v.Saniye(v.SonDamga) + 3600 : bit);
         var aralik = (bas <= 0 ? "" : a.ToString("0.000000", CultureInfo.InvariantCulture)) + "%" + b.ToString("0.000000", CultureInfo.InvariantCulture);
-        return PaketOkuAsync(yol ?? v.Yol, akis < 0 ? "V:0" : "a:" + akis.ToString(CultureInfo.InvariantCulture), aralik, ozetli, iptal);
+        return PaketOkuAsync(yol ?? v.Yol, akis < 0 ? "V:0" : "a:" + akis.ToString(CultureInfo.InvariantCulture), aralik, ozetli, iptal, v.EksikDamgaDoldur);
     }
 
-    public static async Task<List<Paket>> PaketOkuAsync(string yol, string secim, string? aralik, bool ozetli, CancellationToken iptal)
+    /// <summary>
+    /// Paketleri okur. <paramref name="damgaDoldur"/>: eksik gösterim damgaları motorca çevredeki paketlerden doldurulur
+    /// (aslı ile ondan kesilen parça aynı ayarla okunmalı; <see cref="Video.EksikDamgaDoldur"/>).
+    /// </summary>
+    public static async Task<List<Paket>> PaketOkuAsync(string yol, string secim, string? aralik, bool ozetli, CancellationToken iptal, bool damgaDoldur = true)
     {
         var arg = new List<string>
         {
@@ -263,6 +276,12 @@ internal static class Inceleme
         {
             arg.Add("-read_intervals");
             arg.Add(aralik!);
+        }
+
+        if (damgaDoldur)
+        {
+            arg.Add("-fflags");
+            arg.Add("+genpts");
         }
 
         arg.Add(yol);
