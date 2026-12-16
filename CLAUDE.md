@@ -14,7 +14,25 @@ Kullanıcıyla her zaman Türkçe konuş. Kısa ve doğrudan ol. Depo herkese a�
 - 16 Aralık 15:13: "şuana kadar ne yaptıysan GitHub'a yükle, yaptığın her şeyi detaylıca yaz, başka Claude'a geçeceğim". Bu notun
   ve aşağıdaki değişikliklerin yüklenmesi bu istekle yapıldı. Yayın ya da main onayı verilmedi.
 
-## Durum (16 Aralık 2026, 15:45) — önce bunu oku
+## Durum (16 Aralık 2026, 16:30) — önce bunu oku
+- CI 49799358882 (4f43413): iki Windows'ta **hepsi geçti** (birim 102, motor 50, kesim 250 (y_mpeg2 300 / 300), pencere 43).
+- `yerel/zor-videolar.sh` incelendi (bu commit):
+  - **AVI'de ses görüntüden erken başlıyordu (gerçek hata):** AVI sesin görüntüden ne kadar sonra başladığını saklayamaz; parça ses
+    paketinin başından başladığı için ses 8-24 ms erken çalıyordu. Şimdi AVI'de sıkıştırılmamış ses (pcm_s16le / pcm_f32le) çözülüp
+    aynı biçimde yeniden yazılarak tam anahtar kareden başlıyor (kayıpsız; `-c:a:i <aynı> -filter:a:i atrim=start=…`); sıkıştırılmış ses
+    anahtar kareye en yakın paketten (en çok yarım paket kayma). `Kesim.AviPcmKodlayicisi`.
+  - **B-kareli AVI'de parçanın son 1-2 karesi eksik çıkıyordu (gerçek hata):** AVI'de gösterim damgası yok; temiz bitiş çözme sırasıyla
+    hesaplanıyordu. Şimdi bitiş penceresi çözülüp her paketin gösterim zamanı bulunuyor (`Inceleme.GosterimZamanlariAsync`,
+    `Video.BKareli`, `Video.GosterimSirasiCozulerek`; kare → paket eşlemesi dosyadaki yerle).
+  - **ALAC (l1) programın değil ölçümün hatasıydı:** motor kareleri paralel çözen ses çözücülerinde başlangıç işaretinin atlattığı örnekleri
+    atlamıyor (`-threads 1` ile doğru). Bağımsız ses denetimi artık tek iş parçacığıyla çözüyor.
+  - Gürültülü AAC (PNS) ve AC-3 farkları ölçümün (çözücünün rastgele gürültüsü), programın değil; açık.
+- CI deneme setine iki AVI eklendi: `q2_avi_bkare.avi` (B-kareli H.264 + MP3), `q3_avi_pcm.avi` (MJPEG + PCM). Yerelde AVI'lerin hepsi
+  (s1, q1, q, q2, q3) program ve bağımsız denetimden geçiyor.
+- Parça satırında "Göster" düğmesi kırpılıyordu ("Göst"): düğme sağa sabitlendi, uzun yazı "…" ile kısalır (tamamı ipucunda).
+- Kullanıcıya bu oturumda Relios Ara'nın exe'si verildi (CI 49794963304'ün derlemesi, SHA-256 75bf41b1…).
+
+## Durum (16 Aralık 2026, 15:45)
 - 15:20 kullanıcı: "başka Claude ile bir şeyler yaptım; işine yarayanı al, önce incele". Öbür oturumun b293c3c ve 9ec000a'sı incelendi
   (kesim, doğrulama, süreç, ses çıkışı, pencere, motor, denetimler, `yerel/` araçları): yanlış bulunmadı, hepsi kaldı. Yerel araçlar kuruldu
   ve kullanıldı (tip denetimi, motorun Linux eşi, kesim denemesi).

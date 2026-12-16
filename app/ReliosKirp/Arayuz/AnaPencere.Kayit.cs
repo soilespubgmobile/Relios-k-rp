@@ -296,31 +296,27 @@ internal sealed partial class AnaPencere
             return null;
         }
 
-        var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
+        // Simge solda, "Göster" sağda; yazı aradaki yere sığmazsa sonu "…" olur (tamamı ipucunda), düğme hiç kırpılmaz.
+        var sp = new DockPanel { Margin = new Thickness(0, 2, 0, 0), LastChildFill = true };
+        FrameworkElement? simge = null;
         if (k.Suruyor)
         {
-            var d = Parca.Donen(12, "Vurgu");
-            d.Margin = new Thickness(0, 0, 6, 0);
-            sp.Children.Add(d);
+            simge = Parca.Donen(12, "Vurgu");
         }
         else if (k.Tamam)
         {
-            var s = Parca.Simge(Parca.STamam, 12, "Iyi");
-            s.Margin = new Thickness(0, 0, 6, 0);
-            sp.Children.Add(s);
+            simge = Parca.Simge(Parca.STamam, 12, "Iyi");
         }
         else if (k.Renk == "Fark")
         {
-            var s = Parca.Simge(Parca.SUyari, 12, "Fark");
-            s.Margin = new Thickness(0, 0, 6, 0);
-            sp.Children.Add(s);
+            simge = Parca.Simge(Parca.SUyari, 12, "Fark");
         }
 
-        var metin = k.Metin + (k.Oran is double o ? " %" + ((int)Math.Round(o * 100)).ToString(CultureInfo.InvariantCulture) : "");
-        sp.Children.Add(Parca.Yazi(metin, 12.5, k.Renk));
-        if (k.Ayrinti is not null)
+        if (simge is not null)
         {
-            sp.ToolTip = k.Ayrinti;
+            simge.Margin = new Thickness(0, 0, 6, 0);
+            DockPanel.SetDock(simge, Dock.Left);
+            sp.Children.Add(simge);
         }
 
         if (!k.Suruyor && k.Yol is not null && File.Exists(k.Yol))
@@ -332,8 +328,16 @@ internal sealed partial class AnaPencere
             g.FontSize = 12;
             g.Margin = new Thickness(6, -2, 0, 0);
             g.ToolTip = "Dosyayı Gezgin'de göster";
+            DockPanel.SetDock(g, Dock.Right);
             sp.Children.Add(g);
         }
+
+        var metin = k.Metin + (k.Oran is double o ? " %" + ((int)Math.Round(o * 100)).ToString(CultureInfo.InvariantCulture) : "");
+        var yazi = Parca.Yazi(metin, 12.5, k.Renk);
+        yazi.TextTrimming = TextTrimming.CharacterEllipsis;
+        yazi.VerticalAlignment = VerticalAlignment.Center;
+        sp.Children.Add(yazi);
+        sp.ToolTip = k.Ayrinti ?? metin;
 
         var y = new StackPanel();
         y.Children.Add(sp);

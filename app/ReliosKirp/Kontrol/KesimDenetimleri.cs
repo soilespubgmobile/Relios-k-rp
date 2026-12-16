@@ -331,7 +331,9 @@ internal static class KesimDenetimleri
         using var ms = new MemoryStream();
         await Surec.CalistirAsync(Motor.Ffmpeg, new[]
         {
-            "-hide_banner", "-nostdin", "-loglevel", "error", "-i", yol, "-map", "0:a:" + iz.ToString(CultureInfo.InvariantCulture),
+            // Tek iş parçacığıyla: motor, kareleri paralel çözen ses çözücülerinde (ALAC) başlangıç işaretinin atlattığı örnekleri
+            // atlamıyor (dosya doğru; yalnızca ölçüm şaşar).
+            "-hide_banner", "-nostdin", "-loglevel", "error", "-threads", "1", "-i", yol, "-map", "0:a:" + iz.ToString(CultureInfo.InvariantCulture),
             "-af", "aresample=async=1:first_pts=0", "-c:a", "pcm_f32le", "-f", "f32le", "-",
         }, CancellationToken.None, ikili: async akis => await akis.CopyToAsync(ms).ConfigureAwait(false)).ConfigureAwait(false);
         var f = new float[ms.Length / 4];

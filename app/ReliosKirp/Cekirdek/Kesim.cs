@@ -112,6 +112,12 @@ internal static class Kesim
                 }
 
                 var sonaDek = es + ileri >= v.Saniye(v.SonDamga);
+                if (v.GosterimSirasiCozulerek)
+                {
+                    // B-kareli AVI: paketlerde gösterim zamanı yok; çözme sırasıyla kesilirse son kareler eksik kalır.
+                    l = await Inceleme.GosterimZamanlariAsync(v, l, double.IsInfinity(geri) ? 0 : Math.Max(0, es - geri), es + ileri, iptal).ConfigureAwait(false);
+                }
+
                 var k = TemizBitis(l, bit, sonaDek);
                 if (k is not null)
                 {
@@ -276,9 +282,25 @@ internal static class Kesim
             // anahtar karede başlar (ondan sonra gelen her paket alınır), ses ve altyazı da o andan itibaren.
             var k = v.Tb.MikroAsagi(p.AnahtarDamga) - v.Tb.MikroAsagi(p.BasDamga);
             arg.AddRange(new[] { "-bsf:v", "noise=drop=if(ld(0)\\,0\\,if(key*gte(" + Zaman + "\\," + Arguman.Mikro(k - 2000) + ")\\,0*st(0\\,1)\\,1))" });
-            if (v.Sesler.Count > 0)
+            for (var i = 0; i < v.Sesler.Count; i++)
             {
-                arg.AddRange(new[] { "-bsf:a", "noise=drop=lt(" + Zaman + "\\," + Arguman.Mikro(k - 1000) + ")" });
+                var iz = i.ToString(CultureInfo.InvariantCulture);
+                if (bicim != "avi")
+                {
+                    // Damgalar kapta saklanır: ses, görüntünün başladığı andan sonraki ilk paketten başlar.
+                    arg.AddRange(new[] { "-bsf:a:" + iz, "noise=drop=lt(" + Zaman + "\\," + Arguman.Mikro(k - 1000) + ")" });
+                }
+                else if (AviPcmKodlayicisi(v.Sesler[i]) is string pcm)
+                {
+                    // AVI sesin görüntüden ne kadar sonra başladığını saklayamaz: sıkıştırılmamış ses tam anahtar kareden başlatılır
+                    // (çözülüp aynı biçimde yeniden yazılır; bu kayıpsızdır, doğrulama örnekleri birebir karşılaştırır).
+                    arg.AddRange(new[] { "-c:a:" + iz, pcm, "-filter:a:" + iz, "atrim=start=" + Arguman.Mikro(k) });
+                }
+                else
+                {
+                    // Sıkıştırılmış ses bölünemez: anahtar kareye en yakın paketten başlar (ses ile görüntü en çok yarım paket kayar).
+                    arg.AddRange(new[] { "-bsf:a:" + iz, "noise=drop=lt(" + Zaman + "+d*tb/2\\," + Arguman.Mikro(k) + ")" });
+                }
             }
 
             if (v.AltyaziSayisi > 0)
@@ -295,6 +317,9 @@ internal static class Kesim
         arg.AddRange(new[] { "-f", bicim });
         return arg;
     }
+
+    /// <summary>AVI'de örneği örneğine başlatılabilen (motorun yazabildiği) sıkıştırılmamış ses biçimi; değilse null.</summary>
+    internal static string? AviPcmKodlayicisi(SesIzi s) => s.Kodek is "pcm_s16le" or "pcm_f32le" ? s.Kodek : null;
 
     /// <summary>Süzgeçte paketin çıktıdaki zamanı (saniye); gösterim damgası olmayan kapta çözme damgası.</summary>
     private const string Zaman = "if(eq(pts\\,nopts)\\,dts\\,pts)*tb";

@@ -82,6 +82,9 @@ internal sealed class Video
 
     public double KareHizi { get; set; }
 
+    /// <summary>Kareler gösterim sırasından farklı sırada mı kodlanmış (B-kare; motorun "has_b_frames" değeri &gt; 0).</summary>
+    public bool BKareli { get; set; }
+
     public int Donus { get; set; }
 
     public ZamanTabani Tb { get; set; }
@@ -111,6 +114,12 @@ internal sealed class Video
     /// AVI'de hiçbir pakette gösterim damgası yoktur ve doldurma yanlış sonuç verir (her kare bir kare kayar): orada yapılmaz.
     /// </summary>
     public bool EksikDamgaDoldur => !KapAdi.Split(',').Any(k => k is "avi");
+
+    /// <summary>
+    /// Paketlerde gösterim damgası yok ve kareler gösterim sırasından farklı sırada (B-kareli AVI): bir paketin hangi anda gösterildiği
+    /// ancak çözülerek bulunur (<see cref="Inceleme.GosterimZamanlariAsync"/>).
+    /// </summary>
+    public bool GosterimSirasiCozulerek => !EksikDamgaDoldur && BKareli;
 
     /// <summary>Bu videonun (ve kesilen parçasının) okunmasında motora verilen girdi ayarı.</summary>
     public string[] GirdiAyari => EksikDamgaDoldur ? new[] { "-fflags", "+genpts" } : Array.Empty<string>();
@@ -200,6 +209,7 @@ internal static class Inceleme
         v.Genislik = (int)(Json.Tam(goruntu, "width") ?? 0);
         v.Yukseklik = (int)(Json.Tam(goruntu, "height") ?? 0);
         v.KareHizi = Oran(Json.Yazi(goruntu, "avg_frame_rate")) ?? Oran(Json.Yazi(goruntu, "r_frame_rate")) ?? 0;
+        v.BKareli = (Json.Tam(goruntu, "has_b_frames") ?? 0) > 0;
         v.Tb = ZamanTabaniOku(Json.Yazi(goruntu, "time_base") ?? "1/1000") ?? throw new VideoHatasi("Video okunamadı (zaman tabanı geçersiz).");
         v.Donus = Donus(goruntu);
         var sar = Oran(Json.Yazi(goruntu, "sample_aspect_ratio")) ?? 1;
@@ -301,6 +311,75 @@ internal static class Inceleme
         }
 
         return Doldur(liste);
+    }
+
+    /// <summary>
+    /// B-kareli AVI'de paketlerin gösterim zamanı (paketlerde yazmaz): aralık çözülür, her kare hangi paketten çıktıysa (dosyadaki
+    /// yerinden) o paketin gösterim zamanı olur. Çözücü kareleri birkaç paket gecikmeyle verdiği için zamanlar aralıktaki ilk anahtar
+    /// karenin (kapalı GOP'ta kendi sırasında gösterilir) çözme damgasına göre kaydırılır. Eşleşmeyen paket olduğu gibi kalır.
+    /// </summary>
+    public static async Task<List<Paket>> GosterimZamanlariAsync(Video v, List<Paket> paketler, double bas, double bit, CancellationToken iptal)
+    {
+        if (paketler.Count == 0)
+        {
+            return paketler;
+        }
+
+        var a = v.Tb.Saniye(v.IlkDamga) + Math.Max(0, bas);
+        var b = v.Tb.Saniye(v.IlkDamga) + (double.IsInfinity(bit) ? v.Saniye(v.SonDamga) + 3600 : bit);
+        var aralik = (bas <= 0 ? "" : a.ToString("0.000000", CultureInfo.InvariantCulture)) + "%" + b.ToString("0.000000", CultureInfo.InvariantCulture);
+        var yerdenDts = new Dictionary<long, long>();
+        var kareler = new List<(long Yer, long Zaman, bool Anahtar)>();
+        var r = await Surec.CalistirAsync(Motor.Ffprobe, new[]
+        {
+            "-v", "error", "-select_streams", "V:0", "-read_intervals", aralik, "-show_packets", "-show_frames",
+            "-show_entries", "packet=pos,dts:frame=pkt_pos,best_effort_timestamp,key_frame", "-of", "csv", v.Yol,
+        }, iptal, s =>
+        {
+            var p = s.Split(',');
+            if (p.Length >= 3 && p[0] == "packet" && long.TryParse(p[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var dts) &&
+                long.TryParse(p[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var yer))
+            {
+                yerdenDts[yer] = dts;
+            }
+            else if (p.Length >= 4 && p[0] == "frame" && long.TryParse(p[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var zaman) &&
+                     long.TryParse(p[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out var kyer))
+            {
+                kareler.Add((kyer, zaman, p[1].Trim() == "1"));
+            }
+        }, ciktiTopla: false).ConfigureAwait(false);
+        iptal.ThrowIfCancellationRequested();
+        if (r.Kod != 0)
+        {
+            Gunluk.Yaz("Gösterim zamanları okunamadı: " + r.Hata);
+            return paketler;
+        }
+
+        long? kayma = null;
+        foreach (var k in kareler)
+        {
+            if (k.Anahtar && yerdenDts.TryGetValue(k.Yer, out var d))
+            {
+                kayma = k.Zaman - d;
+                break;
+            }
+        }
+
+        if (kayma is null)
+        {
+            return paketler;
+        }
+
+        var dtsdenZaman = new Dictionary<long, long>();
+        foreach (var k in kareler)
+        {
+            if (yerdenDts.TryGetValue(k.Yer, out var d))
+            {
+                dtsdenZaman[d] = k.Zaman - kayma.Value;
+            }
+        }
+
+        return paketler.Select(x => dtsdenZaman.TryGetValue(x.Dts, out var z) ? new Paket(z, x.Dts, x.Anahtar, x.Ozet) : x).ToList();
     }
 
     /// <summary>"pts,dts,flags[,hash]" satırı. N/A olan damga sonra komşularından doldurulur (long.MinValue).</summary>

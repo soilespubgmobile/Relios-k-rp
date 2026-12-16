@@ -11,8 +11,8 @@ internal static class Dene
         foreach (var yol in Directory.GetFiles(klasor).OrderBy(x => x, StringComparer.Ordinal))
         {
             var v = await Inceleme.AcAsync(yol, CancellationToken.None);
-            var kareler = (await Inceleme.PaketOkuAsync(yol, "V:0", null, false, CancellationToken.None)).Select(p => p.Pts).Distinct().OrderBy(x => x).ToList();
-            var anahtar = (await Inceleme.PaketOkuAsync(yol, "V:0", null, false, CancellationToken.None)).Where(p => p.Anahtar).Select(p => p.Pts).ToList();
+            var kareler = (await Inceleme.PaketOkuAsync(yol, "V:0", null, false, CancellationToken.None, v.EksikDamgaDoldur)).Select(p => p.Pts).Distinct().OrderBy(x => x).ToList();
+            var anahtar = (await Inceleme.PaketOkuAsync(yol, "V:0", null, false, CancellationToken.None, v.EksikDamgaDoldur)).Where(p => p.Anahtar).Select(p => p.Pts).ToList();
             var baslar = new List<int> { 0 };
             baslar.AddRange(anahtar.Skip(1).Take(3).Select(a => kareler.IndexOf(a)));
             for (var i = 0; i < adet; i++) baslar.Add(rnd.Next(0, kareler.Count - 20));
