@@ -137,6 +137,34 @@ internal static partial class Denetimler
         var anahtar = kareler.FirstOrDefault(k => k.Anahtar && k.Pts > d0);
         r.Esit(w.KonumDamga, (long?)anahtar.Pts, "Shift + → sonraki anahtar kare");
 
+        // 2b) Art arda basışlar, birini beklemeden ötekine geçilerek (ok tuşu basılı tutulunca da böyle gelir): hiçbiri kaybolmaz,
+        // sırayla uygulanır; I, ondan önce basılan okların vardığı kareyi işaretler; ekran en son kareye yetişir.
+        await w.GitAsync(1.0);
+        var a0 = w.KonumDamga!.Value;
+        var basislar = new List<Task>();
+        for (var i = 0; i < 10; i++)
+        {
+            basislar.Add(w.KareAdimAsync(1));
+        }
+
+        await Task.WhenAll(basislar);
+        var onuncu = kareler.SkipWhile(k => k.Pts <= a0).Skip(9).First().Pts;
+        r.Esit(w.KonumDamga, (long?)onuncu, "beklemeden 10 kez →: imleç tam 10 kare ilerde");
+        r.Esit(w.GosterilenDamga, (long?)onuncu, "beklemeden 10 kez →: ekranda o kare");
+        basislar.Clear();
+        for (var i = 0; i < 10; i++)
+        {
+            basislar.Add(w.KareAdimAsync(-1));
+        }
+
+        basislar.Add(w.GirisIsaretleAsync());
+        await Task.WhenAll(basislar);
+        r.Esit(w.KonumDamga, (long?)a0, "beklemeden 10 kez ← ve hemen I: imleç başladığı karede");
+        r.Esit(w.Giris, (long?)a0, "beklemeden 10 kez ← ve hemen I: başlangıç, okların vardığı kare");
+        r.Esit(w.GosterilenDamga, (long?)a0, "beklemeden 10 kez ← ve hemen I: ekranda o kare");
+        await w.SecimiKaldirAsync();
+        r.Dogru(w.Giris is null && w.Cikis is null && !w.SiraCalisiyor, "seçim kaldırıldı, klavye sırası boş");
+
         // 3) İşaretleme ve parçalar.
         await w.GitAsync(2.0);
         await w.GirisIsaretleAsync();
@@ -145,13 +173,13 @@ internal static partial class Denetimler
         r.Esit(w.Giris, (long?)KareAt(2.0), "başlangıç imlecin karesi");
         r.Esit(w.Cikis, (long?)Sonraki(KareAt(4.0)), "bitiş imlecin karesini içeriyor (sonraki karenin başı)");
         Resim(r, w, ekran, "03-secim");
-        w.ParcaEkle();
+        await w.ParcaEkleAsync();
         r.Dogru(w.Parcalar.Count == 1 && w.Giris is null && w.Cikis is null, "parça eklendi, seçim temizlendi");
         await w.GitAsync(5.5);
         await w.GirisIsaretleAsync();
         await w.GitAsync(7.25);
         await w.CikisIsaretleAsync();
-        w.ParcaEkle();
+        await w.ParcaEkleAsync();
         r.Dogru(w.Parcalar.Count == 2, "ikinci parça eklendi");
         // Bitiş başlangıçtan önce işaretlenirse başlangıç kalkar.
         await w.GitAsync(8.0);
@@ -181,7 +209,7 @@ internal static partial class Denetimler
         r.Dogru(await Bekle(() => !w.Oynuyor, 8000), "videonun sonunda oynatma kendiliğinden duruyor");
 
         // 5) Kaydet: iki parça, doğrulama.
-        w.SecimiKaldirDene();
+        await w.SecimiKaldirAsync();
         var kaydet = await w.KaydetAsync();
         r.Dogru(kaydet, "kaydedildi: " + w.DurumMetni);
         foreach (var p in w.Parcalar)
@@ -224,6 +252,34 @@ internal static partial class Denetimler
         var beklenenVfr = vk.SkipWhile(k => k.Pts <= e0).Skip(4).First().Pts;
         r.Esit(w.KonumDamga, (long?)beklenenVfr, "değişken kare hızında 5 kare ileri");
 
+        // 7b) Okuma penceresinin sınırı (uzun GOP, 60 fps, anahtar kareler 0 / 10 / 20 sn): imleç 9,9 sn'de, 10 sn'den sonrası henüz
+        // okunmamış. Beklemeden 10 kez →, I, Shift + →, 2 kez →: ilk adım dosyanın okunmasını beklerken gelenler de sırayla uygulanır.
+        var uzun = Path.Combine(videolar, "l_uzun_gop.mp4");
+        r.Dogru(await w.VideoAcAsync(uzun), "uzun GOP'lu video açıldı");
+        var uk = await KarelerAsync(uzun);
+        w.DiziniBosalt();
+        await w.GitAsync(9.9);
+        var b0 = w.KonumDamga!.Value;
+        var islar = new List<Task>();
+        for (var i = 0; i < 10; i++)
+        {
+            islar.Add(w.KareAdimAsync(1));
+        }
+
+        islar.Add(w.GirisIsaretleAsync());
+        islar.Add(w.AnahtarAdimAsync(1));
+        islar.Add(w.KareAdimAsync(1));
+        islar.Add(w.KareAdimAsync(1));
+        r.Dogru(w.SiraCalisiyor, "sınırda: ilk adım dosyanın okunmamış kısmını bekliyor, öbür basışlar sırada");
+        await Task.WhenAll(islar);
+        var uOnuncu = uk.SkipWhile(k => k.Pts <= b0).Skip(9).First().Pts;
+        var u20 = uk.First(k => k.Anahtar && k.Pts > uOnuncu).Pts;
+        var uSon = uk.SkipWhile(k => k.Pts <= u20).Skip(1).First().Pts;
+        r.Esit(w.Giris, (long?)uOnuncu, "sınırda: I, 10 kez →'nin vardığı kareyi işaretledi");
+        r.Esit(w.KonumDamga, (long?)uSon, "sınırda: Shift + → ve 2 kez → ile imleç 20 sn'deki anahtar kareden 2 kare sonra");
+        r.Esit(w.GosterilenDamga, (long?)uSon, "sınırda: ekranda o kare");
+        await w.SecimiKaldirAsync();
+
         // 8) Hatalı dosyalar: anlaşılır ileti, pencere sağlam.
         Kutu.DenetimYaniti = true;
         var bozuk = await w.VideoAcAsync(Path.Combine(videolar, "r_bozuk.mp4"));
@@ -236,7 +292,7 @@ internal static partial class Denetimler
         await w.GitAsync(0);
         await w.GirisIsaretleAsync();
         await w.GitAsync(v.Saniye(v.SonDamga));
-        w.ParcaEkle();
+        await w.ParcaEkleAsync();
         var kayit = w.KaydetAsync();
         await Task.Delay(30);
         w.KaydiDurdur();
@@ -244,10 +300,83 @@ internal static partial class Denetimler
         await Task.Delay(300);
         r.Dogru(Directory.GetFiles(cikis, "*.part*").Length == 0, "durdurunca yarım dosya kalmadı (" + w.DurumMetni + ")");
 
-        // 10) Kapatma: kaydedilmemiş parça varsa sorulur (denetimde "evet").
-        Kutu.DenetimYaniti = true;
+        // 10) Kayıt sürerken kapatma. Önce "Devam et": pencere açık kalır, kayıt biter ve doğrulanır. Sonra parça doğrulanırken
+        // "Durdur ve kapat": kayıt durur, doğrulanmamış dosya silinir, pencere kapanır, motor süreci kalmaz.
+        r.Dogru(await w.VideoAcAsync(mov), "kapatma denemesi: video yeniden açıldı");
+        await w.GitAsync(0);
+        await w.GirisIsaretleAsync();
+        await w.ParcaEkleAsync();
+        r.Dogru(w.Parcalar.Count == 1, "kapatma denemesi: bütün video tek parça");
+        var once = new HashSet<string>(Directory.GetFiles(cikis), StringComparer.OrdinalIgnoreCase);
+        Kutu.DenetimYaniti = false;
+        var kayit1 = w.KaydetAsync();
         w.Close();
-        r.Dogru(!w.IsVisible, "pencere kapandı");
+        r.Dogru(w.IsVisible && Kutu.SonKutu == "Kayıt sürüyor", "kayıt sürerken kapatınca soruldu, \"Devam et\": pencere açık (" + (Kutu.SonKutu ?? "-") + ")");
+        r.Dogru(await kayit1, "\"Devam et\": kayıt bitti ve doğrulandı: " + w.DurumMetni);
+        var yeni1 = Directory.GetFiles(cikis).Where(f => !once.Contains(f)).ToList();
+        r.Dogru(yeni1.Count == 1 && w.IsVisible, "\"Devam et\": bir dosya kaydedildi, pencere açık (" + string.Join(", ", yeni1.Select(Path.GetFileName)) + ")");
+
+        Kutu.DenetimYaniti = true;
+        once = new HashSet<string>(Directory.GetFiles(cikis), StringComparer.OrdinalIgnoreCase);
+        var parca = w.Parcalar[0];
+        var kayit2 = w.KaydetAsync();
+        var asama = "";
+        var saat = System.Diagnostics.Stopwatch.StartNew();
+        while (!kayit2.IsCompleted && saat.ElapsedMilliseconds < 60000)
+        {
+            asama = w.Kayitlar.TryGetValue(parca, out var pk) ? pk.Metin : "";
+            if (asama == "Doğrulanıyor")
+            {
+                break;
+            }
+
+            await Task.Delay(5);
+        }
+
+        w.Close();
+        r.Dogru(asama == "Doğrulanıyor", "parça doğrulanırken kapatıldı (kapatıldığı an: " + (kayit2.IsCompleted ? "kayıt bitmişti" : asama) + ")");
+        r.Dogru(!await kayit2, "\"Durdur ve kapat\": kayıt durdu (" + w.DurumMetni + ")");
+        r.Dogru(await Bekle(() => !w.IsVisible, 10000), "\"Durdur ve kapat\": pencere 10 sn içinde kapandı");
+        var yeni2 = Directory.GetFiles(cikis).Where(f => !once.Contains(f)).ToList();
+        r.Dogru(yeni2.Count == 0, "durdurulan kayıttan dosya kalmadı" + (yeni2.Count == 0 ? "" : ": " + string.Join(", ", yeni2.Select(Path.GetFileName))));
         r.Dogru(Directory.GetFiles(cikis, "*.part*").Length == 0, "kapanınca yarım dosya yok");
+        var kalan = "";
+        r.Dogru(await Bekle(() => (kalan = MotorSurecleri()).Length == 0, 10000), "kapanınca motor süreci kalmadı" + (kalan.Length == 0 ? "" : ": " + kalan));
+    }
+
+    /// <summary>Programın motor klasöründen çalışan ffmpeg / ffprobe süreçleri ("ad numara", virgülle; yoksa boş).</summary>
+    private static string MotorSurecleri()
+    {
+        var klasor = Motor.Klasor;
+        if (string.IsNullOrEmpty(klasor))
+        {
+            return "";
+        }
+
+        var bulunan = new List<string>();
+        foreach (var ad in new[] { "ffmpeg", "ffprobe" })
+        {
+            foreach (var p in System.Diagnostics.Process.GetProcessesByName(ad))
+            {
+                try
+                {
+                    var yol = p.MainModule?.FileName;
+                    if (yol is not null && yol.StartsWith(klasor!, StringComparison.OrdinalIgnoreCase))
+                    {
+                        bulunan.Add(ad + " " + p.Id.ToString(CultureInfo.InvariantCulture));
+                    }
+                }
+                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException)
+                {
+                    // süreç bu arada kapandı ya da erişilemiyor: bizim değil sayılır
+                }
+                finally
+                {
+                    p.Dispose();
+                }
+            }
+        }
+
+        return string.Join(", ", bulunan);
     }
 }

@@ -221,6 +221,66 @@ jobs:
           Get-ChildItem ekran -ErrorAction SilentlyContinue | ForEach-Object { "{0,-40} {1,10:N0} bayt" -f $_.Name, $_.Length }
           if ($kod -ne 0) { "HATA: pencere denetiminde hata (kod $kod)"; exit 1 }
 
+      - name: Açılış denetimi (gerçek program bir videoyla açılır; kapanınca hiçbir şey çalışmıyor)
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: |
+          $hata = 0
+          $exe = (Resolve-Path 'out/Relios Kirp.exe').Path
+          $video = (Resolve-Path 'deneme/v/o_1080p60.mov').Path
+          $ad = "Relios K$([char]0x0131)rp"
+          $kok = Join-Path $env:LOCALAPPDATA $ad
+          $gunluk = Join-Path $kok 'gunluk.txt'
+          # İlk açılış: kullanıcının klasörü yok, motor yerine konur.
+          Remove-Item $kok -Recurse -Force -ErrorAction SilentlyContinue
+          $saat = [Diagnostics.Stopwatch]::StartNew()
+          $p = Start-Process $exe -ArgumentList ('"' + $video + '"') -PassThru
+          $null = $p.Handle
+          while ($p.MainWindowHandle -eq 0 -and -not $p.HasExited -and $saat.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 100; $p.Refresh() }
+          "Pencere açıldı: $([int]$saat.Elapsed.TotalMilliseconds) ms (motor yerine konarak), başlık '$($p.MainWindowTitle)'"
+          if ($p.HasExited -or $p.MainWindowTitle -ne $ad) { 'HATA: pencere açılmadı'; $hata++ }
+
+          # Komut satırında verilen video açılmalı ("Birlikte aç" ve exe'nin üstüne bırakma böyle gelir).
+          while (-not ((Test-Path $gunluk) -and (Select-String -Path $gunluk -Pattern 'Video açıldı' -Encoding utf8 -Quiet)) -and -not $p.HasExited -and $saat.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 200 }
+          if ((Test-Path $gunluk) -and (Select-String -Path $gunluk -Pattern 'Video açıldı' -Encoding utf8 -Quiet)) { "Video açıldı: $([int]$saat.Elapsed.TotalMilliseconds) ms" } else { 'HATA: komut satırındaki video açılmadı'; $hata++ }
+
+          Start-Sleep 5
+          if (-not $p.HasExited) {
+            $p.Refresh()
+            "Bellek (özel): $('{0:N0}' -f ($p.PrivateMemorySize64 / 1MB)) MB"
+            $cpu1 = $p.TotalProcessorTime
+            Start-Sleep 10
+            $p.Refresh()
+            $bos = ($p.TotalProcessorTime - $cpu1).TotalSeconds
+            "Boştayken 10 sn'de işlemci: $([Math]::Round($bos, 2)) sn"
+            if ($bos -gt 8) { 'HATA: boştayken işlemciyi yoğun kullanıyor'; $hata++ }
+          }
+
+          # Kapanınca 10 sn içinde, hatasız kapanmalı; arkada motor süreci kalmamalı.
+          $p.CloseMainWindow() | Out-Null
+          $kapanis = [Diagnostics.Stopwatch]::StartNew()
+          if (-not $p.WaitForExit(10000)) {
+            'HATA: program 10 sn içinde kapanmadı'; $hata++
+            try { $p.Kill() } catch { }
+          } else {
+            "Kapandı: $([int]$kapanis.Elapsed.TotalMilliseconds) ms (kod $($p.ExitCode))"
+            if ($p.ExitCode -ne 0) { 'HATA: çıkış kodu 0 değil'; $hata++ }
+          }
+
+          Start-Sleep 2
+          $motor = @(Get-Process -Name ffmpeg, ffprobe -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($kok, [StringComparison]::OrdinalIgnoreCase) })
+          if ($motor.Count -gt 0) { "HATA: kapandıktan sonra çalışan motor süreci: $(($motor | ForEach-Object { $_.Name + ' ' + $_.Id }) -join ', ')"; $hata++ } else { 'Kapandıktan sonra motor süreci yok' }
+          if (Get-Process -Name 'Relios Kirp' -ErrorAction SilentlyContinue) { 'HATA: kapandıktan sonra çalışan Relios Kırp var'; $hata++ }
+
+          if (Test-Path $gunluk) {
+            Get-Content $gunluk -Encoding utf8 | ForEach-Object { "GÜNLÜK | $_" }
+            if (-not (Select-String -Path $gunluk -Pattern ' açıldı\.' -Encoding utf8 -Quiet)) { 'HATA: günlükte "açıldı" yok'; $hata++ }
+            if (Select-String -Path $gunluk -Pattern ' HATA ' -Encoding utf8 -Quiet) { 'HATA: günlükte hata var'; $hata++ }
+          } else { 'HATA: günlük yazılmadı'; $hata++ }
+
+          Remove-Item $kok -Recurse -Force -ErrorAction SilentlyContinue
+          if ($hata -gt 0) { "SONUC: $hata hata"; exit 1 }
+          'SONUC: açılış denetimi tamam'
+
       - name: Ekran görüntüleri günlüğe (inceleme için)
         if: ${{ !cancelled() && steps.derle.outcome == 'success' && matrix.kisa == 'win11' }}
         shell: powershell

@@ -14,58 +14,62 @@ Kullanıcıyla her zaman Türkçe konuş. Kısa ve doğrudan ol. Depo herkese a�
 - 16 Aralık 15:13: "şuana kadar ne yaptıysan GitHub'a yükle, yaptığın her şeyi detaylıca yaz, başka Claude'a geçeceğim". Bu notun
   ve aşağıdaki değişikliklerin yüklenmesi bu istekle yapıldı. Yayın ya da main onayı verilmedi.
 
-## DEVİR (16 Aralık 2026, 16:15): yeni oturum önce bunu, sonra Relios-Ara'nın CLAUDE.md'sini oku
-Kullanıcı başka Claude hesabına geçti; iş bu nottan devam eder. Kullanıcıya verilen son söz: Kırp kayıpsız ve hızlı kesiyor (anlatıldı:
-MOV/MP4 tam kareden, öbür kaplar önceki anahtar kareden başlar; sonda 0-3 fazla kare olabilir, eksik kare olmaz).
+## DEVİR (16 Aralık 2026, 16:40): yeni oturum önce bunu, sonra Relios-Ara'nın CLAUDE.md'sini oku
+Bu oturum (16 Aralık 16:09'dan) önceki devir notunun 1-4. maddelerini yaptı. Kullanıcıya verilen son söz: Kırp kayıpsız ve hızlı kesiyor
+(MOV/MP4 tam kareden, öbür kaplar önceki anahtar kareden başlar; sonda 0-3 fazla kare olabilir, eksik kare olmaz).
 
 **Bitenler (GitHub'da kanıtlı):**
-- 8f61a13 (AVI düzeltmeleri, "Göster" düğmesi, iki AVI denemesi): CI 49801894989 iki Windows'ta yeşil; kesim **270 / 270**.
+- c08e77f (kare adımları tek sıradan): CI 49804020822 iki Windows'ta yeşil: birim 102, motor 50, kesim 270, pencere 43.
+- 8f61a13 (AVI düzeltmeleri, "Göster" düğmesi, iki AVI denemesi): CI 49801894989 yeşil; kesim 270 / 270.
 - 4f43413 (MPEG-PS'de damgasız kare, `-fflags +genpts`, AVI'de değil): CI 49799358882 yeşil.
+- Relios Ara 3b9a33f (kapatıp hemen yeniden açınca pencere geliyor): CI 49802069871 iki Windows'ta yeşil (pencere ~0,3 sn'de); exe
+  kullanıcıya verildi (16:30, SHA-256 `85bd044f39f47345716f488dc955ad370e22c821047319127b67aed649bb3ecc`).
 
-**Bu commit'te (yalnızca yerel tip denetiminden geçti, GitHub sonucu GÖRÜLMEDİ):** ok tuşu ve Shift + ok adımları tek sıradan uygulanıyor
-(`Arayuz/AnaPencere.Video.cs`: `_adimlar` kuyruğu, `AdimAsync`, `AdimlariUygulaAsync`, `TekKareAdimAsync`, `TekAnahtarAdimAsync`,
-`AdimlariBirak`, `AdimlarBitsinAsync`, `GitAsync(t, ekraniBekle)`, denetim için `GosterilenDamga`). Neden: bir adım dosyanın o kısmını
-okumayı beklerken gelen adımlar aynı kareden hesaplanıp birbirini iptal edebiliyordu (sürükledikten hemen sonra ya da 10 sn'lik okuma
-penceresinin sınırında art arda basınca kare kaybı; eski `GitAsync` yeni istek gelince öncekini sessizce bırakıyordu). Fareyle başka
-yere gidilince (çizelge tıklama / sürükleme, parça satırı, Home / End, oynatma başlayınca, yeni video) bekleyen adımlar bırakılıyor.
-Var olan pencere denetimleri (→, → → ←, Shift + →, VFR'de 5 kare) bu yolu kullanıyor: ilk iş CI'da geçtiklerine bak.
+**Bu commit'te (yerel tip denetiminden geçti; GitHub sonucu GÖRÜLMEDİ):**
+- **Klavye sırası tamam** (`Arayuz/AnaPencere.Video.cs`, "Klavye sırası" bölümü). ← / →, Shift + ← / →, I, O, Enter, Esc, Home / End, Boşluk
+  ve aynı işi gören düğmeler (Başlangıç, Bitiş, Parça ekle, seçim kutusundaki ×, ok düğmeleri) tek sıraya giriyor:
+  `SirayaKoy(Func<CancellationToken, Task>)` → `Task<bool>` (uygulandıysa true, bırakıldıysa false; işin hatası yalnızca isteyene gider,
+  o zaman bekleyenler bırakılır). `_adimKusak` yerine her kuşağın `CancellationTokenSource`'u (`_adimIptal`): fareyle başka yere gidince,
+  yeni video açılınca ya da pencere kapanınca (`AdimlariBirak`) bekleyenler bırakılıyor ve süren okuma (ffprobe) hemen durduruluyor
+  (eskiden 600 sn'ye kadar süren anahtar kare araması bitene kadar sonraki tuşlar bekliyordu). Oynat düğmesi sırayı bırakıp hemen
+  oynatır / duraklatır (`OynatDugmesi`); Boşluk sıradan çalışır (`OynatDurdurAsync`); `Oynat` artık sırayı silmez. `KaydetAsync` önce
+  sıraya bir işaret koyup bekler (Ctrl + S'den önce basılan I / O / Enter uygulansın); işaret bırakıldıysa (fareyle başka yere gidildi,
+  yeni video, pencere kapandı ya da önceki tuş okunamadı) kayıt başlamaz, günlüğe "Kayıt başlamadı" yazılır.
+- **Aynı türden üç yarış kapandı:** pencere boyu değişince ekrandaki kare yerinde yeniden çözülüyor (imleci oynatmıyor, süren adımı iptal
+  etmiyor; `AnaPencere.cs` `_boyutZamanlayici`); "oynatma bitti" haberi geç gelirse yeni başlayan oynatmaya dokunulmuyor ve sırada iş varken
+  imleç ikinci kez istenmiyor (`OynatmaBitti`); motor hatası yalnızca kendi oynatmasını durduruyor (`Oynatici.Durdur(konum, kusak)`; eskiden
+  o arada başlatılan yeni oynatmayı durdurabilirdi).
+- Kapanınca anahtar kare okuması ve küçük resim yüklemeleri de durur (`ZamanCizelgesi.ResimleriBirak`).
+- **Pencere denetimine eklenenler:** 2b (beklemeden 10 kez →; 10 kez ← + hemen I), 7b (`l_uzun_gop.mp4`, okuma penceresinin sınırı:
+  `DiziniBosalt` ile 10 sn'den sonrası okunmamışken beklemeden 10 kez →, I, Shift + →, 2 kez →), 10 (kayıt sürerken kapatma: "Devam et";
+  sonra doğrulanırken "Durdur ve kapat": `KaydetAsync` false, pencere 10 sn'de kapanır, yeni dosya / `*.part*` / motor süreci kalmaz).
+  Denetimler artık `ParcaEkleAsync`, `SecimiKaldirAsync` kullanıyor (`ParcaEkle()` özel oldu, `SecimiKaldirDene()` kalktı).
+- **İş akışına açılış denetimi** (`relios-kirp.yml`, pencere denetiminden sonra): gerçek exe `o_1080p60.mov` ile açılır (ilk açılış, motor
+  yerine konur), pencere ve günlükte "Video açıldı" beklenir, bellek ve boşta işlemci (10 sn, sınır 8 sn) yazılır, `CloseMainWindow` →
+  10 sn içinde kod 0; motor süreci ve "Relios Kirp" kalmaz; günlükte "açıldı" var, " HATA " yok.
 
 **Yapılacaklar (sırayla):**
-1. `gh run list -R soilespubgmobile/Relios-k-rp` ile bu commit'in koşusuna bak (pencere denetimi düşerse `HATA |` satırları).
-2. **Klavye sırasını tamamla.** Şimdi I / O, sıranın bitmesini bekliyor (`AdimlarBitsinAsync`): sıra okumayı beklerken I'dan SONRA basılan
-   adımlar da işaretten önce uygulanır (seyrek; eskiden de I erken alınıyordu). Doğrusu: bütün klavye işleri aynı sıraya girsin:
-   ←/→, Shift + ←/→, I, O, Enter (`ParcaEkle`), Esc (`SecimiKaldir`), Home / End (`Git`), Boşluk (`OynatDurdur`). Plan: `_adimlar`'ı
-   `Queue<Func<int, Task>>` yap (int = `_adimKusak`); `Oynat` içindeki `AdimlariBirak()`'ı oynat düğmesinin tıklamasına taşı (sıradan
-   çağrılan Boşluk sırayı silmesin); "Parça ekle" düğmesi de sıraya; `KaydetAsync` başta `_kaydediliyor` denetiminden sonra sıranın
-   bitmesini beklesin (bütün hataları yutarak; onlar adımı isteyene gider), sonra `v = _v` ve `_kaydediliyor`'u yeniden denetlesin.
-   Tuşlar `AnaPencere.Video.cs`'nin sonundaki `switch`'te; düğmeler `AnaPencere.cs` ~142 (oynat) ve ~157 (Parça ekle).
-3. **Pencere denetimine ekle** (`Kontrol/PencereDenetimi.cs`; tasarlandı, yazılmadı):
-   - 2b, o_1080p60.mov: `GitAsync(1.0)`, beklemeden 10 kez `KareAdimAsync(1)` (listeye ekle, sonra `Task.WhenAll`): `KonumDamga` ve
-     `GosterilenDamga` tam 10. kare (`kareler.SkipWhile(k => k.Pts <= a0).Skip(9).First()`); 10 kez `KareAdimAsync(-1)` + hemen
-     `GirisIsaretleAsync()`: konum, `Giris` ve ekran başlangıç karesi; sonra `SecimiKaldirDene()`.
-   - 7b, l_uzun_gop.mp4 (60 fps, 30 sn, anahtar kareler 0 / 10 / 20 sn; 10 sn'lik okuma penceresinin sınırı, ileriki kısım okunmamış):
-     `GitAsync(9.9)`, beklemeden 10 kez →, I, Shift + →, 2 kez →: `Giris` = 10. kare, konum = 20 sn'deki anahtar kareden 2 kare sonra
-     (bu, 2. maddeden sonra geçer; öncesinde I sıra beklediği için düşer).
-   - 10. bölümün yerine: kayıt sürerken kapatma. o_1080p60.mov'u yeniden aç, bütün videoyu parça yap. `Kutu.DenetimYaniti = false`,
-     `KaydetAsync()` başlat, hemen `Close()`: pencere açık, `Kutu.SonKutu == "Kayıt sürüyor"`, kayıt biter ve doğrulanır. Sonra
-     `DenetimYaniti = true`, yeni kayıt, parça "Doğrulanıyor"dayken (5-15 ms'de bir yokla; yakalanamazsa hangi aşamada kapandığını yaz)
-     `Close()`: `KaydetAsync` false döner, pencere 10 sn içinde kapanır, klasörde yeni dosya ve `*.part*` yok, `Motor.Klasor` altından
-     çalışan ffmpeg / ffprobe kalmaz (Process.GetProcessesByName + MainModule.FileName, erişim hatası yutulur).
-4. **İş akışına gerçek programla açılış denetimi** (Relios-Ara'nın `.github/workflows/relios-ara.yml` açılış adımı örnek): exe'yi bir
-   deneme videosuyla aç (`Relios Kirp.exe <video>` videoyu açar), pencere gelsin, ~5 sn bekle, belleği yaz, `CloseMainWindow`, 10 sn'de
-   kod 0 ile kapansın, ffmpeg / ffprobe kalmasın, günlükte "açıldı" (günlük `%LOCALAPPDATA%\Relios Kırp\gunluk.txt`).
-5. Bağımsız ses denetiminin ölçüm kusurları (program değil): gürültülü AAC (PNS) ve AC-3 her çözmede biraz farklı. `yerel/zor-videolar.sh`'de
+1. Bu commit'in koşusuna bak (`gh run list -R soilespubgmobile/Relios-k-rp`): düşen varsa `HATA |` satırları; açılış adımında `SONUC`.
+2. Bağımsız ses denetiminin ölçüm kusurları (program değil): gürültülü AAC (PNS) ve AC-3 her çözmede biraz farklı. `yerel/zor-videolar.sh`'de
    AAC'yi `-aac_pns 0` ile üret, ya da bu kodeklerde örnek yerine paketleri karşılaştır.
-6. Ekran görüntülerine bak: iş günlüğünü indir (`gh run view --job <id> -R soilespubgmobile/Relios-k-rp --log > g.log`), sonra
-   `python3 yerel/ci_al.py g.log <klasör>` (resimler ve exe; exe'nin SHA-256'sını da denetler).
-7. Hepsi yeşilse kullanıcıya exe'yi ver (win10 işinin günlüğünden çıkan `Relios Kırp.exe`; SHA-256'sını yaz) ve **main + sürüm yayını için
-   onayını sor** (onaysız yapma). Sonra Relios Ara (onun notu).
+3. Ekran görüntülerine bak: iş günlüğünü indir (`gh run view --job <id> -R soilespubgmobile/Relios-k-rp --log > g.log`), sonra
+   `python3 yerel/ci_al.py g.log <klasör>` (resimler win11 işinde, exe win10 işinde; exe'nin SHA-256'sını da denetler).
+4. Hepsi yeşilse kullanıcıya exe'yi ver (win10 işinin günlüğünden çıkan `Relios Kırp.exe`; SHA-256'sını yaz) ve **main + sürüm yayını için
+   onayını sor** (onaysız yapma).
+5. Relios Ara: kullanıcının 16:25 isteği (her açılışta "sıfırdan arıyor"); ayrıntı Ara'nın notunda.
 
-**Çalışma notları:** her C# değişikliğinden önce `bash yerel/tip-denetimi.sh app/ReliosKirp ReliosKirp` (önce
+**Kullanıcının bu oturumdaki mesajları:** 16:10 "Relios Ara'yı masaüstü sağ tık menüsüne ekleyebilir miyiz" → yapılabileceği, ama Windows 11'de
+"Daha fazla seçenek göster"in altında kalacağı söylendi → 16:12 "boşver", "iptal": **ekleme.** 16:25 "Relios Ara'yı ne zaman açsam daha önce
+aranmış dosyalar sıfırdan aranıyor; bir yere kaydetse mi, mantıklı önerin var mı" → öneri verildi (Ara notu), hangi yazıyı gördüğü soruldu.
+
+**Çalışma notları:** her C# değişikliğinden önce `bash yerel/tip-denetimi.sh app/ReliosKirp ReliosKirp` (önce `apt-get update` ve
 `apt-get install -y dotnet-sdk-10.0`); çekirdek değişince `bash yerel/motor.sh` + `bash deneme/uret.sh /home/claude/calisma/v` +
 `bash yerel/dene.sh kesim /home/claude/calisma/v`. Uzak adres küçük harfe dönebiliyor; gönderim yine çalışır:
 `git -c push.negotiate=true push -q origin surum-1.0.0`. Getirirken: `git fetch -q origin "+refs/heads/surum-1.0.0:refs/remotes/origin/surum-1.0.0"`.
 Kullanıcı Türkçe, kısa ve doğrudan yanıt ister; GitHub koşusunu canlı izleme, ~30 dk sonra bak; programa "mantıklı" bir şey eklemeden önce sor.
+
+## Önceki devir (16 Aralık 2026, 16:15; özet)
+Kare adımları tek sıradan (c08e77f) yüklendi; yapılacaklar 1-4 bu oturumda yapıldı (yukarıda), 5-7 yukarıdaki 2-4.
 
 ## Durum (16 Aralık 2026, 16:30) — önce bunu oku
 - CI 49799358882 (4f43413): iki Windows'ta **hepsi geçti** (birim 102, motor 50, kesim 250 (y_mpeg2 300 / 300), pencere 43).

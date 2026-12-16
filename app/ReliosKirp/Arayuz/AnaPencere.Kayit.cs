@@ -31,6 +31,8 @@ internal sealed partial class AnaPencere
     private bool _kaydedildi;
     private CancellationTokenSource? _kayitIptal;
     private bool _kapanacak;
+    private bool _kapandi;
+    private bool _kayitBekliyor;
     private string? _sonKayit;
 
     internal bool Kaydediliyor => _kaydediliyor;
@@ -41,8 +43,35 @@ internal sealed partial class AnaPencere
 
     internal async Task<bool> KaydetAsync()
     {
+        if (_v is null || _kaydediliyor || _kayitBekliyor || _kapandi)
+        {
+            return false;
+        }
+
+        // Kaydet'ten önce basılan tuşların işi (I, O, Enter…) bitsin: kaydedilen, onların işaretlediğidir. Hataları onları isteyene gider.
+        // Bu arada fareyle başka yere gidildiyse, yeni video açıldıysa ya da pencere kapandıysa o tuşlar bırakılmıştır: kayıt da başlamaz.
+        if (_adimCalisiyor)
+        {
+            bool uygulandi;
+            _kayitBekliyor = true;
+            try
+            {
+                uygulandi = await SirayaKoy(_ => Task.CompletedTask);
+            }
+            finally
+            {
+                _kayitBekliyor = false;
+            }
+
+            if (!uygulandi || _kapandi || _kaydediliyor)
+            {
+                Gunluk.Yaz("Kayıt başlamadı: ondan önce basılan tuşların işi bırakıldı.");
+                return false;
+            }
+        }
+
         var v = _v;
-        if (v is null || _kaydediliyor)
+        if (v is null)
         {
             return false;
         }
@@ -55,7 +84,7 @@ internal sealed partial class AnaPencere
 
         if (_oynatici.Oynuyor)
         {
-            Duraklat();
+            _ = DuraklatAsync();
         }
 
         var klasor = KayitKlasoru();

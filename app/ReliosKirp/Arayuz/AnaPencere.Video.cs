@@ -19,9 +19,9 @@ internal sealed partial class AnaPencere
     private Task? _kareIsi;
     private double? _bekleyenHizli;
     private bool _hizliCalisiyor;
-    private readonly Queue<(int Yon, bool Anahtar)> _adimlar = new();
-    private Task? _adimIsi;
-    private int _adimKusak;
+    private readonly Queue<(Func<CancellationToken, Task> Is, TaskCompletionSource<bool> Bitti)> _adimlar = new();
+    private bool _adimCalisiyor;
+    private CancellationTokenSource _adimIptal = new();
     private long? _gosterilenDamga;
     private CancellationTokenSource? _anahtarIptal;
 
@@ -49,11 +49,30 @@ internal sealed partial class AnaPencere
 
     internal bool Oynuyor => _oynatici.Oynuyor;
 
-    internal void OynatDurdurDene() => OynatDurdur();
+    /// <summary>Klavye sırasında bekleyen ya da uygulanan iş var mı (denetimler için).</summary>
+    internal bool SiraCalisiyor => _adimCalisiyor;
+
+    /// <summary>Oynat düğmesine basmak (denetimler için).</summary>
+    internal void OynatDurdurDene() => OynatDugmesi();
 
     internal void KaydiDurdur() => _kayitIptal?.Cancel();
 
-    internal void SecimiKaldirDene() => SecimiKaldir();
+    /// <summary>
+    /// Denetim için: kare dizini boşaltılır, dosyanın hiçbir yeri okunmamış gibi olur (adımların okuma penceresinin sınırına
+    /// rastladığı durum denensin). Zaman çizelgesinin anahtar kare okuması da durur.
+    /// </summary>
+    internal void DiziniBosalt()
+    {
+        if (_v is null)
+        {
+            return;
+        }
+
+        _anahtarIptal?.Cancel();
+        _dizin = new KareDizini(_v);
+        _cizelge.Dizin = _dizin;
+        _konumDamga = null;
+    }
 
     private async Task VideoSecAsync()
     {
@@ -576,22 +595,28 @@ internal sealed partial class AnaPencere
 
     // ---------------- Oynatma ----------------
 
-    private void OynatDurdur()
+    /// <summary>Oynat düğmesi: fareyle basılınca bekleyen klavye işleri bırakılır, hemen oynatılır / duraklatılır.</summary>
+    private void OynatDugmesi()
+    {
+        AdimlariBirak();
+        _ = Guvenle(OynatDurdurAsync());
+    }
+
+    /// <summary>Oynatır ya da duraklatır; duraklatınca imlecin kareye oturması bitince tamamlanır (Boşluk sıradan çağırır).</summary>
+    private Task OynatDurdurAsync()
     {
         if (_v is null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         if (_oynatici.Oynuyor)
         {
-            Duraklat();
+            return DuraklatAsync();
         }
-        else
-        {
-            var t = _konum >= _cizelge.Sure - 0.05 ? 0 : _konum;
-            Oynat(t);
-        }
+
+        Oynat(_konum >= _cizelge.Sure - 0.05 ? 0 : _konum);
+        return Task.CompletedTask;
     }
 
     private void Oynat(double t)
@@ -606,7 +631,6 @@ internal sealed partial class AnaPencere
         ++_kareKusak;
         _siradakiKare = null;
         _bekleyenHizli = null;
-        AdimlariBirak();
         var (w, h) = OnizlemeBoyu();
         // Oynatırken önizleme biraz küçük çözülür (işlemciyi yormasın).
         if (w * h > 1280 * 720)
@@ -626,12 +650,12 @@ internal sealed partial class AnaPencere
         System.Windows.Automation.AutomationProperties.SetName(_oynatDugme, "Duraklat");
     }
 
-    private void Duraklat()
+    private Task DuraklatAsync()
     {
         var t = _oynatici.Konum;
         _oynatici.Durdur();
         CizimiBirak();
-        _ = GitAsync(t);
+        return GitAsync(t, ekraniBekle: false);
     }
 
     private void CizimiBirak()
@@ -665,13 +689,22 @@ internal sealed partial class AnaPencere
 
     private void OynatmaBitti(string? hata)
     {
+        if (_oynatici.Oynuyor)
+        {
+            return; // eski oynatmanın haberi geç geldi: bu arada yenisi başladı, ona dokunulmaz
+        }
+
         CizimiBirak();
         if (hata is not null)
         {
             Kutu.Goster(this, "Önizleme durdu", hata, uyari: true);
         }
 
-        _ = GitAsync(Math.Min(_konum, _cizelge.Sure));
+        // Klavye sırasındaki bir iş imleci zaten kareye oturtuyor; ikinci bir istek onun adımını iptal etmesin.
+        if (!_adimCalisiyor && !_kapandi)
+        {
+            _ = GitAsync(Math.Min(_konum, _cizelge.Sure));
+        }
     }
 
     // ---------------- Kare kare ----------------
@@ -688,23 +721,93 @@ internal sealed partial class AnaPencere
             var t = _oynatici.Konum;
             _oynatici.Durdur();
             CizimiBirak();
-            await GitAsync(t);
+            await GitAsync(t, ekraniBekle: false);
         }
         else if (_konumDamga is null)
         {
-            await GitAsync(_konum);
+            await GitAsync(_konum, ekraniBekle: false);
         }
 
         return _konumDamga;
     }
 
-    /// <summary>
-    /// Bir kare ileri / geri. Adımlar (anahtar kare adımları da) sıraya girer ve tek tek uygulanır: ok tuşuna kaç kez basıldıysa
-    /// (basılı tutulunca da) imleç tam o kadar kare gider. Dosyanın o kısmı okunurken gelen basışlar kaybolmaz, okuma bitince uygulanır;
-    /// ekran ara kareleri beklemez, en son kareye yetişir.
-    /// </summary>
+    // ---------------- Klavye sırası ----------------
+    //
+    // Klavyeyle yapılan her iş (← →, Shift + ← →, I, O, Enter, Esc, Home / End, Boşluk) ve aynı işi gören düğmeler tek sıraya girer,
+    // basıldıkları sırayla tek tek uygulanır. Dosyanın o kısmı okunurken basılanlar kaybolmaz, birbirini iptal etmez: ok tuşuna kaç kez
+    // basıldıysa imleç tam o kadar kare gider, I ondan önce basılan okların vardığı kareyi işaretler, Enter o işaretlerle parça ekler.
+    // Ekran ara kareleri beklemez, en son kareye yetişir. Fareyle başka yere gidilince (zaman çizelgesi, parça satırı, oynat düğmesi)
+    // ya da yeni video açılınca bekleyenler bırakılır, süren okuma durdurulur. Bir iş okunamazsa hata onu isteyene gider, bekleyenler
+    // bırakılır (imlecin nerede olduğu belirsizken işaret konmasın).
+
+    /// <summary>İşi sıraya koyar. Dönen görev iş uygulanınca true, iş bırakıldıysa false olur; işin hatası buradan gelir.</summary>
+    private Task<bool> SirayaKoy(Func<CancellationToken, Task> is_)
+    {
+        var bitti = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _adimlar.Enqueue((is_, bitti));
+        if (!_adimCalisiyor)
+        {
+            _adimCalisiyor = true;
+            _ = SirayiIsleAsync();
+        }
+
+        return bitti.Task;
+    }
+
+    private async Task SirayiIsleAsync()
+    {
+        try
+        {
+            while (_adimlar.Count > 0)
+            {
+                var (is_, bitti) = _adimlar.Dequeue();
+                try
+                {
+                    await is_(_adimIptal.Token);
+                    bitti.TrySetResult(true);
+                }
+                catch (OperationCanceledException)
+                {
+                    bitti.TrySetResult(false);
+                }
+                catch (Exception ex)
+                {
+                    bitti.TrySetException(ex);
+                    AdimlariBirak();
+                }
+            }
+        }
+        finally
+        {
+            _adimCalisiyor = false;
+        }
+    }
+
+    /// <summary>Bekleyen klavye işleri bırakılır, süren okuma durdurulur: başka yere gidildi, yeni video açıldı ya da pencere kapandı.</summary>
+    private void AdimlariBirak()
+    {
+        var eski = _adimIptal;
+        _adimIptal = new CancellationTokenSource();
+        eski.Cancel();
+        while (_adimlar.Count > 0)
+        {
+            _adimlar.Dequeue().Bitti.TrySetResult(false);
+        }
+    }
+
+    /// <summary>Ekran en son istenen kareyi gösterene kadar bekler.</summary>
+    private async Task EkranYetissinAsync()
+    {
+        if (_kareIsi is { IsCompleted: false } ekran)
+        {
+            await ekran;
+        }
+    }
+
+    /// <summary>Bir kare ileri / geri (←, →); görev, adım uygulanıp ekran ona yetişince biter.</summary>
     internal Task KareAdimAsync(int yon) => AdimAsync(yon, false);
 
+    /// <summary>Önceki / sonraki anahtar kare (Shift + ←, Shift + →).</summary>
     internal Task AnahtarAdimAsync(int yon) => AdimAsync(yon, true);
 
     private async Task AdimAsync(int yon, bool anahtar)
@@ -714,78 +817,26 @@ internal sealed partial class AnaPencere
             return;
         }
 
-        _adimlar.Enqueue((Math.Sign(yon), anahtar));
-        if (_adimIsi is null || _adimIsi.IsCompleted)
+        var y = Math.Sign(yon);
+        if (await SirayaKoy(iptal => anahtar ? TekAnahtarAdimAsync(y, iptal) : TekKareAdimAsync(y, iptal)))
         {
-            _adimIsi = AdimlariUygulaAsync();
-        }
-
-        await _adimIsi;
-        if (_kareIsi is { IsCompleted: false } ekran)
-        {
-            await ekran;
+            await EkranYetissinAsync();
         }
     }
 
-    private async Task AdimlariUygulaAsync()
-    {
-        try
-        {
-            while (_adimlar.Count > 0)
-            {
-                var (yon, anahtar) = _adimlar.Dequeue();
-                if (anahtar)
-                {
-                    await TekAnahtarAdimAsync(yon, _adimKusak);
-                }
-                else
-                {
-                    await TekKareAdimAsync(yon, _adimKusak);
-                }
-            }
-        }
-        catch
-        {
-            _adimlar.Clear(); // okunamadı: bekleyen basışlar bırakılır (hata adımı isteyene gider)
-            throw;
-        }
-    }
-
-    /// <summary>Bekleyen adımlar bırakılır: başka yere gidildi, oynatma başladı ya da yeni video açıldı.</summary>
-    private void AdimlariBirak()
-    {
-        _adimlar.Clear();
-        ++_adimKusak;
-    }
-
-    /// <summary>Sıradaki adımlar bitene kadar bekler (işaretler son kareye konsun).</summary>
-    private async Task AdimlarBitsinAsync()
-    {
-        while (_adimIsi is { IsCompleted: false } a)
-        {
-            try
-            {
-                await a;
-            }
-            catch (Exception ex) when (ex is VideoHatasi or MotorHatasi or IOException or OperationCanceledException)
-            {
-            }
-        }
-    }
-
-    private async Task TekKareAdimAsync(int yon, int kusak)
+    private async Task TekKareAdimAsync(int yon, CancellationToken iptal)
     {
         var d = await SuAnkiKareAsync();
         var v = _v;
         var dizin = _dizin;
-        if (d is null || v is null || dizin is null || kusak != _adimKusak)
+        if (d is null || v is null || dizin is null || iptal.IsCancellationRequested)
         {
             return;
         }
 
-        await dizin.HazirlaAsync(v.Saniye(d.Value) + yon * 0.5, CancellationToken.None);
+        await dizin.HazirlaAsync(v.Saniye(d.Value) + yon * 0.5, iptal);
         // Okuma sürerken başka yere gidildiyse, video değiştiyse ya da oynatma başladıysa adım atılmaz.
-        if (!ReferenceEquals(v, _v) || _oynatici.Oynuyor || kusak != _adimKusak)
+        if (!ReferenceEquals(v, _v) || !ReferenceEquals(dizin, _dizin) || _oynatici.Oynuyor || iptal.IsCancellationRequested)
         {
             return;
         }
@@ -798,12 +849,12 @@ internal sealed partial class AnaPencere
         }
     }
 
-    private async Task TekAnahtarAdimAsync(int yon, int kusak)
+    private async Task TekAnahtarAdimAsync(int yon, CancellationToken iptal)
     {
         var d = await SuAnkiKareAsync();
         var v = _v;
         var dizin = _dizin;
-        if (d is null || v is null || dizin is null || kusak != _adimKusak)
+        if (d is null || v is null || dizin is null || iptal.IsCancellationRequested)
         {
             return;
         }
@@ -813,8 +864,8 @@ internal sealed partial class AnaPencere
         // Anahtar kare uzakta olabilir: aranan yön genişletilerek okunur.
         foreach (var adim in new[] { 10.0, 30.0, 120.0, 600.0 })
         {
-            await dizin.HazirlaAraligiAsync(yon > 0 ? t : Math.Max(0, t - adim), yon > 0 ? t + adim : t, CancellationToken.None, enCok: 600);
-            if (!ReferenceEquals(v, _v) || _oynatici.Oynuyor || kusak != _adimKusak)
+            await dizin.HazirlaAraligiAsync(yon > 0 ? t : Math.Max(0, t - adim), yon > 0 ? t + adim : t, iptal, enCok: 600);
+            if (!ReferenceEquals(v, _v) || !ReferenceEquals(dizin, _dizin) || _oynatici.Oynuyor || iptal.IsCancellationRequested)
             {
                 return;
             }
@@ -829,13 +880,47 @@ internal sealed partial class AnaPencere
         await GitAsync(yeni is not null ? v.Saniye(yeni.Value) : (yon > 0 ? _cizelge.Sure : 0), ekraniBekle: false);
     }
 
+    /// <summary>Başa / sona git (Home, End).</summary>
+    private Task<bool> UcaGitAsync(bool sona) => SirayaKoy(async iptal =>
+    {
+        if (_oynatici.Oynuyor)
+        {
+            _oynatici.Durdur();
+            CizimiBirak();
+        }
+
+        if (!iptal.IsCancellationRequested)
+        {
+            await GitAsync(sona ? _cizelge.Sure : 0, ekraniBekle: false);
+        }
+    });
+
     // ---------------- İşaretler ve parçalar ----------------
 
-    internal async Task GirisIsaretleAsync()
+    /// <summary>Başlangıcı imlecin karesine koyar (I, "Başlangıç"): sıradaki işlerden sonra, onların vardığı kareye.</summary>
+    internal Task GirisIsaretleAsync() => _v is null ? Task.CompletedTask : SirayaKoy(GirisiKoyAsync);
+
+    /// <summary>Bitişi imlecin karesine koyar, o kare dahil (O, "Bitiş").</summary>
+    internal Task CikisIsaretleAsync() => _v is null ? Task.CompletedTask : SirayaKoy(CikisiKoyAsync);
+
+    /// <summary>Seçimi parçalara ekler (Enter, "Parça ekle"): sıradaki işaretler konduktan sonra.</summary>
+    internal Task ParcaEkleAsync() => _v is null ? Task.CompletedTask : SirayaKoy(_ =>
     {
-        await AdimlarBitsinAsync();
+        ParcaEkle();
+        return Task.CompletedTask;
+    });
+
+    /// <summary>Seçimi kaldırır (Esc, seçim kutusundaki ×).</summary>
+    internal Task SecimiKaldirAsync() => SirayaKoy(_ =>
+    {
+        SecimiKaldir();
+        return Task.CompletedTask;
+    });
+
+    private async Task GirisiKoyAsync(CancellationToken iptal)
+    {
         var d = await SuAnkiKareAsync();
-        if (d is null || _kaydediliyor)
+        if (d is null || _kaydediliyor || iptal.IsCancellationRequested)
         {
             return;
         }
@@ -849,19 +934,18 @@ internal sealed partial class AnaPencere
         Durumlar();
     }
 
-    internal async Task CikisIsaretleAsync()
+    private async Task CikisiKoyAsync(CancellationToken iptal)
     {
-        await AdimlarBitsinAsync();
         var d = await SuAnkiKareAsync();
         var v = _v;
         var dizin = _dizin;
-        if (d is null || v is null || dizin is null || _kaydediliyor)
+        if (d is null || v is null || dizin is null || _kaydediliyor || iptal.IsCancellationRequested)
         {
             return;
         }
 
-        await dizin.HazirlaAsync(v.Saniye(d.Value) + 0.5, CancellationToken.None);
-        if (!ReferenceEquals(v, _v) || _kaydediliyor)
+        await dizin.HazirlaAsync(v.Saniye(d.Value) + 0.5, iptal);
+        if (!ReferenceEquals(v, _v) || !ReferenceEquals(dizin, _dizin) || _kaydediliyor || iptal.IsCancellationRequested)
         {
             return;
         }
@@ -876,7 +960,7 @@ internal sealed partial class AnaPencere
         Durumlar();
     }
 
-    internal void ParcaEkle()
+    private void ParcaEkle()
     {
         if (_v is null || _kaydediliyor || (_giris is null && _cikis is null))
         {
@@ -1059,10 +1143,11 @@ internal sealed partial class AnaPencere
             return;
         }
 
+        // Bunların hepsi klavye sırasına girer: basıldıkları sırayla uygulanır (yukarıdaki "Klavye sırası").
         switch (tus)
         {
             case Key.Space:
-                OynatDurdur();
+                _ = Guvenle(SirayaKoy(_ => OynatDurdurAsync()));
                 break;
             case Key.Left:
                 _ = Guvenle(shift ? AnahtarAdimAsync(-1) : KareAdimAsync(-1));
@@ -1071,10 +1156,10 @@ internal sealed partial class AnaPencere
                 _ = Guvenle(shift ? AnahtarAdimAsync(1) : KareAdimAsync(1));
                 break;
             case Key.Home:
-                Git(0);
+                _ = Guvenle(UcaGitAsync(sona: false));
                 break;
             case Key.End:
-                Git(_cizelge.Sure);
+                _ = Guvenle(UcaGitAsync(sona: true));
                 break;
             case Key.I:
                 _ = Guvenle(GirisIsaretleAsync());
@@ -1083,10 +1168,10 @@ internal sealed partial class AnaPencere
                 _ = Guvenle(CikisIsaretleAsync());
                 break;
             case Key.Enter:
-                ParcaEkle();
+                _ = Guvenle(ParcaEkleAsync());
                 break;
             case Key.Escape:
-                SecimiKaldir();
+                _ = Guvenle(SecimiKaldirAsync());
                 break;
             case Key.Add:
             case Key.OemPlus:
@@ -1101,17 +1186,5 @@ internal sealed partial class AnaPencere
         }
 
         e.Handled = true;
-    }
-
-    private void Git(double t)
-    {
-        if (_oynatici.Oynuyor)
-        {
-            _oynatici.Durdur();
-            CizimiBirak();
-        }
-
-        AdimlariBirak();
-        _ = GitAsync(t);
     }
 }

@@ -82,6 +82,9 @@ internal sealed class ZamanCizelgesi : FrameworkElement
 
     public bool Yakin => Sure > 0 && G1 - G0 < Sure - 1e-6;
 
+    /// <summary>Yüklenmekte olan küçük resimler bırakılır (pencere kapanınca motor boşuna çalışmasın).</summary>
+    public void ResimleriBirak() => _resimIptal?.Cancel();
+
     public void VideoAyarla(Video? v, SesDalgasi? dalga)
     {
         _resimIptal?.Cancel();

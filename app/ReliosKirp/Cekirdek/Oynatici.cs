@@ -152,15 +152,16 @@ internal sealed class Oynatici : IDisposable
 
     public void Durdur() => Durdur(Konum);
 
-    private void Durdur(double konum)
+    /// <summary>Oynatmayı durdurur; kusak verilirse yalnızca o oynatmayı (arkadaki bir iş bu arada başlatılan yenisini durdurmasın).</summary>
+    private bool Durdur(double konum, int? kusak = null)
     {
         CancellationTokenSource? cts;
         SesCikisi? ses;
         lock (_kilit)
         {
-            if (!Oynuyor)
+            if (!Oynuyor || (kusak is not null && kusak != _kusak))
             {
-                return;
+                return false;
             }
 
             _bas = konum;
@@ -178,6 +179,7 @@ internal sealed class Oynatici : IDisposable
 
         cts?.Cancel();
         ses?.Dispose();
+        return true;
     }
 
     private void BaslatSaati()
@@ -272,8 +274,10 @@ internal sealed class Oynatici : IDisposable
         if (hata is not null)
         {
             Gunluk.Yaz("Önizleme görüntüsü: " + hata);
-            Durdur(Konum);
-            Bitti?.Invoke(hata);
+            if (Durdur(Konum, kusak))
+            {
+                Bitti?.Invoke(hata);
+            }
         }
     }
 

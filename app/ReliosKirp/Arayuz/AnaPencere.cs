@@ -139,7 +139,7 @@ internal sealed partial class AnaPencere : Window
 
         _oynatSimge = Parca.Simge(Parca.SOynat, 16, "VurguYazi");
         _oynatDugme = new Button { Style = Parca.Stil("Birincil"), Content = _oynatSimge, Width = 52, Height = 40, Padding = new Thickness(0), ToolTip = "Oynat / duraklat (Boşluk)" };
-        _oynatDugme.Click += (_, _) => OynatDurdur();
+        _oynatDugme.Click += (_, _) => OynatDugmesi();
         System.Windows.Automation.AutomationProperties.SetName(_oynatDugme, "Oynat");
         var oynatma = Parca.Yan(6,
             SimgeDugmesi(Parca.SOnceki, "Önceki anahtar kare (Shift + ←)", () => _ = Guvenle(AnahtarAdimAsync(-1))),
@@ -154,7 +154,7 @@ internal sealed partial class AnaPencere : Window
         _girisDugme.ToolTip = "Parçanın başlangıcı: imlecin olduğu kare (I)";
         _cikisDugme = Parca.Dugme("Bitiş", "KucukIkincil", (_, _) => _ = Guvenle(CikisIsaretleAsync()), Parca.SBayrak);
         _cikisDugme.ToolTip = "Parçanın bitişi: imlecin olduğu kare dahil (O)";
-        _ekleDugme = Parca.Dugme("Parça ekle", "KucukBirincil", (_, _) => ParcaEkle(), Parca.SEkle);
+        _ekleDugme = Parca.Dugme("Parça ekle", "KucukBirincil", (_, _) => _ = Guvenle(ParcaEkleAsync()), Parca.SEkle);
         _ekleDugme.ToolTip = "Seçimi parçalara ekle (Enter)";
         var isaret = Parca.Yan(8, _girisDugme, _cikisDugme, _ekleDugme);
         isaret.HorizontalAlignment = HorizontalAlignment.Left;
@@ -217,7 +217,7 @@ internal sealed partial class AnaPencere : Window
         liste.Children.Add(_parcaListesi);
         var kaydirma = new ScrollViewer { Style = Parca.Stil("InceKaydirma"), Content = liste };
         _secimYazi = Parca.Yazi("", 13, "Yazi2", sar: true);
-        var secimKaldir = KucukSimgeDugmesi(Parca.SKapat, "Seçimi kaldır (Esc)", SecimiKaldir);
+        var secimKaldir = KucukSimgeDugmesi(Parca.SKapat, "Seçimi kaldır (Esc)", () => _ = Guvenle(SecimiKaldirAsync()));
         var secimSatiri = new DockPanel();
         DockPanel.SetDock(secimKaldir, Dock.Right);
         secimSatiri.Children.Add(secimKaldir);
@@ -301,8 +301,22 @@ internal sealed partial class AnaPencere : Window
         _boyutZamanlayici = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
         _boyutZamanlayici.Tick += (_, _) =>
         {
+            // Pencere boyu değişti: aynı kare yeni boyda yeniden çözülür. İmleç yerinden oynamaz; o an süren bir adımı da iptal etmez.
             _boyutZamanlayici.Stop();
-            if (_v is not null && !_oynatici.Oynuyor)
+            if (_v is null || _oynatici.Oynuyor)
+            {
+                return;
+            }
+
+            if (_konumDamga is long d)
+            {
+                _siradakiKare = d;
+                if (_kareIsi is null || _kareIsi.IsCompleted)
+                {
+                    _kareIsi = KareleriGosterAsync();
+                }
+            }
+            else if (!_adimCalisiyor)
             {
                 _ = GitAsync(_konum);
             }
@@ -332,9 +346,13 @@ internal sealed partial class AnaPencere : Window
         Closing += Kapaniyor;
         Closed += (_, _) =>
         {
+            _kapandi = true;
+            AdimlariBirak();
             _acmaIptal?.Cancel();
             _videoIptal?.Cancel();
             _kareIptal?.Cancel();
+            _anahtarIptal?.Cancel();
+            _cizelge.ResimleriBirak();
             _oynatici.Dispose();
         };
         Durumlar();
