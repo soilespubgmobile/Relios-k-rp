@@ -441,7 +441,7 @@ internal sealed partial class AnaPencere
             var (w, h) = OnizlemeBoyu();
             try
             {
-                var kare = await Kareler.AlAsync(v, d, w, h, false, CancellationToken.None);
+                var kare = await Kareler.AlAsync(v, d, w, h, false, CancellationToken.None, _dizin?.OncekiAnahtar(d + 1));
                 if (kare is not null && kusak == _kareKusak && ReferenceEquals(v, _v))
                 {
                     KareyiGoster(kare, d);
@@ -638,7 +638,7 @@ internal sealed partial class AnaPencere
             (w, h) = Kareler.Sigdir(_v, 1280, 720);
         }
 
-        _oynatici.Baslat(_v, t, w, h, _sesIzi);
+        _oynatici.Baslat(_v, t, w, h, _sesIzi, _dizin?.OncekiAnahtar(_v.Damga(t) + 1));
         _konumDamga = null;
         if (!_cizimBagli)
         {

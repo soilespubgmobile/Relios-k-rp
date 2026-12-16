@@ -13,10 +13,78 @@ Kullanıcıyla her zaman Türkçe konuş. Kısa ve doğrudan ol. Depo herkese a�
 - GitHub koşusunu canlı izleme; ~30 dk sonra bak.
 - 16 Aralık 15:13: "şuana kadar ne yaptıysan GitHub'a yükle, yaptığın her şeyi detaylıca yaz, başka Claude'a geçeceğim". Bu notun
   ve aşağıdaki değişikliklerin yüklenmesi bu istekle yapıldı. Yayın ya da main onayı verilmedi.
+- 16 Aralık 18:26: "hata var mı kapsamlı incele". 21:00: "devam". 21:11: "yeni Claude'a geçeceğiz, GitHub bağlı olacak, en son kaldığımız
+  yerden devam edelim, her şeyi bilsin": aşağıdaki DEVİR (21:20) bu istekle yazıldı ve yüklendi.
+
+## DEVİR (16 Aralık 2026, 21:20): yeni oturum önce bunu, sonra Relios-Ara'nın CLAUDE.md'sini oku
+**Yayın / main onayı hâlâ yok** (16:55'te soruldu, yanıt gelmedi; onaysız yapma). Kullanıcıya verilen son exe'ler: Kırp 45b7efc
+(`b8974e5a…`), Ara 92d32eb (`53956b76…`). Sonrakilerin exe'si verilmedi.
+
+**GitHub'da görülenler:**
+- Kırp fb2d1a6 (açık GOP, iki kopya, `.part`; aşağıdaki "Kapsamlı inceleme"): CI 49836135396 iki Windows'ta yalnızca kesim denetiminde düştü
+  (birim, motor, pencere, açılış geçti): `q2_avi_bkare.avi kare 180-238 | bağımsız: çıktının kareleri aslında ardışık bulunamadı`. Eski ve
+  gerçek bir hata; yeni deneme videoları rastgele aralıkları kaydırınca ortaya çıktı. Bu commit'te düzeltildi (1. madde).
+- Ara 21824fa (kapsamlı inceleme düzeltmeleri): CI 49836142158 iki Windows'ta yeşil: birim 150 + 150, dizin 44, pencere 47; kapatıp hemen
+  yeniden açınca pencere 209-216 ms. Ara'da sonrasında değişiklik yok.
+
+**Bu commit (yalnızca Kırp). Yerelde: tip denetimi, birim 90 / 90, CI seti 372 / 372 (33 video, yeni önizleme denetimi dahil), zor set
+222 / 225 (bilinen 3: n1 AC-3 sonu iki kez, a_h264_bf3.mov o klasörde yok; 19 videonun önizlemesi doğru), açık GOP seti tamam. GitHub sonucu GÖRÜLMEDİ.**
+1. **B-kareli AVI'nin sonu (CI'ın bulduğu):** AVI'de paketlerde gösterim zamanı yok, çözülerek bulunur (`GosterimZamanlariAsync`). Çözücü
+   dosyanın sonunda son kareleri zamansız (N/A) veriyordu; o paketler çözme damgasıyla kalınca temiz bitiş son kareyi dışarıda bırakıyordu
+   (sondan bir önceki kareye kadar kesince bir kare eksik; programın doğrulaması çözme sırasıyla baktığı için görmüyordu). Şimdi
+   `Inceleme.GosterimZamanlari` (motorsuz, birim denetimli) zamansız karelere gösterim sırasıyla boşta kalan en küçük damgayı verir.
+2. **B-kareli AVI genel (inceleme bulgusu; eski XviD / DivX AVI'lerin çoğu böyle):**
+   - Önizleme işaretlenen kareden 1-2 kare öncesini gösteriyordu: çözücünün damgası = gösterim sırası + `has_b_frames`. Program kareleri
+     gösterim sırasıyla numaralar (AVI'de damga = çözme sırası, sabit kare hızında aynı küme); motora damga + gecikme verilir
+     (`Video.Gecikme`, `Video.GosterimKaymasi`, `BKareli` artık ondan).
+   - Açık GOP'ta (XviD'in varsayılanı: anahtar kareden sonra gelen B-kareler ondan önce gösterilir) parçanın başında 1-3 kare eksik
+     kalabiliyor, parçalar "Doğrulanamadı" çıkıyordu. Gösterim zamanı artık ilk anahtar kareye değil gecikmeye göre hizalanır; aralığın
+     başında karesi çıkmayan öncü paketlere anahtar karenin öncesi verilir. Başlangıç anahtar karesi gösterim zamanına göre seçilir
+     (`Kesim.PlanlaAsync` 1. adım pencereyi çözer); kopyalama ve ses yine paketin damgasından (AVI'de zaman paket sırasıdır). Öncü B-kareler
+     parçada kalır: çözücüler atlar; çıkarılsa ses ile görüntü kayardı.
+   - **Paketlenmiş B-kareli XviD / DivX** (bir pakette iki kare ve ardından boş bir yer tutucu; VOL başlığında "DivX…b…p" kullanıcı verisi)
+     paket paket doğru kesilemiyor (parçalar çözülemiyordu): artık açılmıyor, ileti "Bu video eski bir XviD / DivX biçiminde (B-kareler
+     paketlenmiş). Relios Kırp bu biçimi kayıpsız kesemiyor." (`PaketliBKareAsync`, `PaketliIsareti`, `VeriSatiri`). Desteklenmek istenirse:
+     motorda `mpeg4_unpack_bframes` var, ama paket okuma (ffprobe süzgeç uygulayamaz), MD5 doğrulaması ve anahtar kare işaretleri (yer
+     tutucuda da K bayrağı görüldü) ona göre değişmeli. Kullanıcıya sorulmadı; ister mi diye sorulabilir (özellik: 1.1.0).
+3. **Önizleme her kapta tam kare (inceleme bulgusu; yeni önizleme denetimi buldu):** eskiden motora saniye verilip konum aranıyordu.
+   TS / MPEG-PS'de motor saniyeyi ilk kareden sayıyor (önizleme bir sonraki kareyi gösteriyordu); açık GOP'ta (HEVC, H.264, MPEG-2)
+   anahtar kareden hemen önceki kareler yerine anahtar kare; dosyanın başında B-kareli AVI ve FLV'de bambaşka bir kare; TS'nin sonunda
+   bozuk kare. Şimdi (`Kareler.KonumArgumanlari`, `AlAsync`): `-copyts`, kare süzgeçte damgasıyla seçilir (`trim=start_pts=`), 0,5 sn
+   geriden okunur (başa 0,5 sn'den yakınsa baştan: motor B-karelide konumu 0,13 sn geri alır, AVI / FLV'de başa yakın konum yanlış yere
+   gidiyordu). Dizinsiz kapta (TS, MPEG-PS, FLV) motor gidilen yerden SONRAKİ ilk anahtar kareden başlıyor: önceki anahtar karenin 1 sn
+   öncesine gidilir (pencere kare dizininden verir: `KareDizini.OncekiAnahtar(d + 1)`; bilinmiyorsa 10 sn geri). Oynatma da aynı yoldan
+   (`Oynatici.Baslat(..., anahtar)`; görüntü `trim,setpts=PTS-(h)`, ses `atrim=start=,asetpts=PTS-(s)/TB`; geç başlayan ses yine
+   sessizlikle dolar). Küçük resimler eskisi gibi (anahtar kare), yalnızca başa yakınsa `-ss` yok. Oynatma ve pencere Windows'ta, ilk kez
+   GitHub'da çalışacak (oynatma komutları Linux motoruyla elle denendi: görüntü, ses ve geç ses dolgusu doğru). Kesimde de konum 0,5 sn'den
+   küçükse `-ss` verilmez (aynı motor sorunu).
+4. **Denetimler:** kesim denetiminde her videoya önizleme denetimi (baş, ilk üç anahtar karenin çevresi, orta, son; programın gösterdiği
+   kare aslının çözülmüş karesiyle MD5), "sondan bir önceki kareye kadar" parçası; B-kareli AVI'de beklenen başlangıç çözülmüş anahtar
+   karelerden (`AnahtarKareYerleriAsync`). Deneme setine `q4_avi_xvid_acikgop.avi`, `q5_avi_h264_acikgop.avi`, `p_xvid_paketli.avi`
+   (açılmamalı; `OzelDurumlarAsync` iletiyi denetler). Birim denetimine gösterim zamanları (sonda zamansız kareler, açık GOP) ve paketlenmiş
+   işareti. Rastgele aralıklar dosya listesine bağlı: video eklemek sonrakilerin aralıklarını değiştirir (q2 hatası böyle çıktı).
+
+**Yapılacaklar:**
+1. Bu commit'in CI koşusuna bak (`gh run list -R soilespubgmobile/Relios-k-rp`, iş başına ~25 dk; canlı izleme). Düşen varsa günlükte
+   `HATA |` ara (`gh run view <id> -R soilespubgmobile/Relios-k-rp --log-failed`). En çok pencere ve açılış denetimine dikkat: önizleme ve
+   oynatma komutları değişti.
+2. Yeşilse: exe'yi `yerel/ci_al.py` ile win10 işinin günlüğünden çıkar (SHA denetle), kullanıcıya ver, bulguları kısaca anlat (açık GOP,
+   iki kopya, B-kareli AVI, önizleme, paketlenmiş XviD), main + 1.0.0 onayını yeniden sor (son paragrafta, tek başına).
+3. Bilinen, açık: AC-3 sonundaki 32 örnek (1.0.1 önerisi; aşağıda). Açık GOP'lu B-kareli AVI'de anahtar kare işaretleri çözme sırasından
+   (`KareDizini`): Shift + → anahtar karenin 1-3 kare öncesine iner; oradan kesilirse parça bir önceki anahtar kareden başlar (fazla kare,
+   eksik değil). 0,5 sn geriden okumanın kare adımı hızına etkisi ölçülmedi (anahtar kareden sonraki ilk ~0,6 sn'deki karelerde bir GOP
+   fazla çözülür).
+4. Ara: Ara'nın notu (bekleyen iş yok; kullanıcı isterse yarım tarama kaydı).
+
+**Yerel çalışma (bu oturumda kullanılanlar):** `bash yerel/tip-denetimi.sh app/ReliosKirp ReliosKirp`, `bash yerel/dene.sh birim`,
+`bash deneme/uret.sh /home/claude/calisma/v3 && bash yerel/dene.sh kesim /home/claude/calisma/v3` (~3 dk), zor set ve açık GOP seti
+(`/home/claude/calisma/og`: `og1_mpeg2.ts`, `og2_h264.ts`, `og3_h264.mkv`, `og4_h264.mp4`; `yerel/`de üreticisi yok, c2 / c3 benzeri).
+Rapor: `/home/claude/calisma/rapor.txt` (her satır OK / HATA). Çalışma ortamı oturumla silinebilir; kurulum aşağıda.
 
 ## Kapsamlı inceleme (16 Aralık 2026, 18:30-): kullanıcı "hata var mı kapsamlı incele" dedi
-Yayın onayı gelmedi (sorulmuştu); onun yerine bu istek geldi. Kırp ve Ara baştan incelendi, yerelde denendi. **Bu commit'te (yerel: tip
-denetimi, birim 83 / 83, kesim CI seti 270 / 270, zor set 187 / 190 (bilinen 3), açık GOP seti tamam; GitHub sonucu GÖRÜLMEDİ):**
+Yayın onayı gelmedi (sorulmuştu); onun yerine bu istek geldi. Kırp ve Ara baştan incelendi, yerelde denendi. **fb2d1a6'da (yerel: tip
+denetimi, birim 83 / 83, kesim CI seti 270 / 270, zor set 187 / 190 (bilinen 3), açık GOP seti tamam; GitHub: CI 49836135396 yalnızca
+q2_avi_bkare'de düştü, yukarıdaki DEVİR'de düzeltildi):**
 - **Açık GOP'lu H.264 (gerçek hata, CI'da yoktu):** anahtar karesi önceki GOP'a başvuran videolarda (bazı kodlayıcılar, TV kayıtları)
   neredeyse her parça "Doğrulanamadı" çıkıyordu (yerelde 42 kesimden 26'sı): çözücü anahtar kareden başlayınca zararsız "mmco: unref
   short failure" yazıyor, çözme denetimi bunu hata sayıyordu. Ayrıca TS / MKV'de anahtar kareden sonra gelip ondan önce gösterilen kareler
@@ -36,7 +104,7 @@ denetimi, birim 83 / 83, kesim CI seti 270 / 270, zor set 187 / 190 (bilinen 3),
   açma akışı, parça listesi, ayarlar, günlük (1 MB'da döner).
 - Bilinen, düzeltilmeyen: AC-3'ün sonundaki 32 örnek (aşağıda; kullanıcıya 1.0.1 için önerildi).
 
-## DEVİR (16 Aralık 2026, 16:40): yeni oturum önce bunu, sonra Relios-Ara'nın CLAUDE.md'sini oku
+## Önceki devir (16 Aralık 2026, 16:40)
 Bu oturum (16 Aralık 16:09'dan) önceki devir notunun 1-4. maddelerini yaptı. Kullanıcıya verilen son söz: Kırp kayıpsız ve hızlı kesiyor
 (MOV/MP4 tam kareden, öbür kaplar önceki anahtar kareden başlar; sonda 0-3 fazla kare olabilir, eksik kare olmaz).
 
@@ -255,6 +323,14 @@ olmayan kapta parçanın tam önceki anahtar karede başladığı denetleniyor. 
 - Bu ortamda NuGet kapalı: gerçek exe yalnızca GitHub'da derlenir.
 
 ## Öğrenilenler
+- Motor (ffmpeg) B-kareli videoda girdideki `-ss`'i 0,13 sn geri alır; başa bu kadar yakın bir konum AVI ve FLV'de yanlış yere gider
+  (sonraki anahtar kare ya da anahtar olmayan kare). Çıktıdaki `-ss` saniyeyi kaba göre farklı yerden sayar (TS / MPEG-PS'de ilk kareden):
+  kare seçmek için `-copyts` + `trim=start_pts=<damga>`.
+- TS / MPEG-PS / FLV'de motor gidilen yerden sonraki ilk anahtar kareden başlar (önceki değil): önceki anahtar karenin 1 sn öncesine gidilir.
+- Açık GOP'ta motor anahtar kareye gidince ondan önce gösterilen kareler çözülemez (atlanır): önizleme biraz geriden okunmalı.
+- B-kareli AVI: çözücünün damgası (best effort) = gösterim sırası + `has_b_frames`; dosyanın sonundaki son karelerin damgası yok (N/A).
+  MPEG-4 (XviD) AVI'de ayrıştırıcı yalnızca B-karelere damga verir; `+genpts` paketlenmemiş MPEG-4'te doğru, H.264 AVI'de ve paketlenmişte
+  yanlış (kullanılmıyor).
 - MPEG-PS'de damgasız kare olabilir: `-fflags +genpts` doğru doldurur. AVI'de (damga hiç yok) yanlış doldurur: orada kullanılmaz.
 - Deneme videoları üretildikleri makineye göre değişir (kodlayıcıların iş parçacığı sayısı): yerelde geçen, GitHub'da düşebilir.
 - MOV'da `-ss` görüntünün anahtar karesine gider, ses o karenin **dts**'ine göre konumlanır: B-kare varsa önünde kendiliğinden pay kalır, yoksa

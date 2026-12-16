@@ -129,6 +129,44 @@ internal static class BirimDenetimleri
                 b.Skip(u.Value.Sira).All(x => x.Pts > u.Value.SonPts), "B-kareli: içeride kalanlar sonrakilerden önce gösteriliyor");
         r.Dogru(Kesim.TemizBitis(b.Take(5).ToList(), 70) is null, "pencerenin sonunda güvenilmez nokta kullanılmıyor");
         r.Dogru(Kesim.TemizBitis(new List<Paket>(), 10) is null, "boş pencere");
+
+        // B-kareli AVI'nin sonu: paketlerde gösterim zamanı yok, çözücüden alınır. Çözme sırası I P B B P B B (gösterim 0 3 1 2 6 4 5);
+        // çözücü kareleri 2 kare gecikmeyle verir, en son verdiği iki karenin (çözücü boşaltılırken) zamanı yazmaz.
+        var yerdenDts = Enumerable.Range(0, 7).ToDictionary(i => 1000L + 100 * i, i => (long)i);
+        var kareler = new List<(long Yer, long? Zaman, bool Anahtar)>
+        {
+            (1000, 2, true), (1200, 3, false), (1300, 4, false), (1100, 5, false), (1500, 6, false), (1600, null, false), (1400, null, false),
+        };
+        var g = Inceleme.GosterimZamanlari(yerdenDts, kareler, 2);
+        var gosterim = new long[] { 0, 3, 1, 2, 6, 4, 5 };
+        r.Dogru(g is not null && Enumerable.Range(0, 7).All(i => g[i] == gosterim[i]), "B-kareli AVI: zamanı yazmayan son karelerin gösterim zamanı bulunuyor");
+        var son = Enumerable.Range(0, 7).Select(i => new Paket(g?[i] ?? i, i, i == 0)).ToList();
+        r.Dogru(Kesim.TemizBitis(son, 6, sonaDek: true) is null, "B-kareli AVI: sondan bir önceki kareye kadar istenince parça sona kadar gidiyor (son kare dışarıda kalmıyor)");
+        r.Dogru(Inceleme.GosterimZamanlari(yerdenDts, kareler.Select(k => (k.Yer, k.Zaman, false)).ToList(), 2) is null, "B-kareli AVI: anahtar kare yoksa zaman uydurulmuyor");
+
+        // Açık GOP (XviD / DivX'in varsayılanı): anahtar kareden (10) sonra gelen iki kare (11, 12) ondan önce gösterilir ve aralığın
+        // başında çözülemez (karesi çıkmaz). Anahtar kare kendi damgasında değil, onlardan sonra (12) gösterilir. Gecikme 1 kare.
+        var acikYer = Enumerable.Range(10, 9).ToDictionary(i => 1000L + 100 * i, i => (long)i);
+        var acikKareler = new List<(long Yer, long? Zaman, bool Anahtar)>
+        {
+            (2000, 13, true), (2400, 14, false), (2500, 15, false), (2300, 16, false), (2700, 17, false), (2800, 18, false), (2600, null, false),
+        };
+        var ag = Inceleme.GosterimZamanlari(acikYer, acikKareler, 1);
+        var acikGosterim = new Dictionary<long, long> { [10] = 12, [11] = 10, [12] = 11, [13] = 15, [14] = 13, [15] = 14, [16] = 18, [17] = 16, [18] = 17 };
+        r.Dogru(ag is not null && acikGosterim.All(x => ag.TryGetValue(x.Key, out var z) && z == x.Value),
+            "B-kareli AVI, açık GOP: anahtar kare kendinden önce gösterilen karelerden sonra; bütün paketlerin gösterim zamanı doğru");
+
+        // Paketlenmiş B-kareli XviD / DivX'in işareti (motorun döküm satırından okunur).
+        var veri = new List<byte>();
+        Inceleme.VeriSatiri("00000020: 0001 b244 6976 5835 3033 6231 3339 3370  ...DivX503b1393p", veri);
+        Inceleme.VeriSatiri("00000030: 0000 01b2                                ....", veri);
+        Inceleme.VeriSatiri("pos=1234", veri);
+        r.Dogru(veri.Count == 20 && veri[3] == 0x44 && veri[15] == (byte)'p' && veri[19] == 0xb2, "döküm satırları okunuyor (yarım satır dahil)");
+        byte[] B(string x) => x.Select(c => (byte)c).ToArray();
+        r.Dogru(Inceleme.PaketliIsareti(veri) && Inceleme.PaketliIsareti(B("..DivX5Build1234p..")) && Inceleme.PaketliIsareti(B("DivX999b000p")),
+            "paketlenmiş B-kare işareti tanınıyor (DivX…b…p, DivX…Build…p)");
+        r.Dogru(!Inceleme.PaketliIsareti(B("DivX503b1393\0XviD0069")) && !Inceleme.PaketliIsareti(B("Lavc60.31.102")) && !Inceleme.PaketliIsareti(B("DivXb12p")) &&
+                !Inceleme.PaketliIsareti(B("DivX")), "paketlenmemiş videoda işaret yok");
     }
 
     private static void Karsilastirmalar(Rapor r)

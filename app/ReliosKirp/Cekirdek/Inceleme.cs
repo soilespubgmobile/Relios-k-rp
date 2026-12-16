@@ -82,8 +82,11 @@ internal sealed class Video
 
     public double KareHizi { get; set; }
 
-    /// <summary>Kareler gösterim sırasından farklı sırada mı kodlanmış (B-kare; motorun "has_b_frames" değeri &gt; 0).</summary>
-    public bool BKareli { get; set; }
+    /// <summary>Çözücünün kareleri kaç kare gecikmeyle verdiği (motorun "has_b_frames" değeri; B-karesiz videoda 0).</summary>
+    public int Gecikme { get; set; }
+
+    /// <summary>Kareler gösterim sırasından farklı sırada mı kodlanmış (B-kare).</summary>
+    public bool BKareli => Gecikme > 0;
 
     public int Donus { get; set; }
 
@@ -120,6 +123,13 @@ internal sealed class Video
     /// ancak çözülerek bulunur (<see cref="Inceleme.GosterimZamanlariAsync"/>).
     /// </summary>
     public bool GosterimSirasiCozulerek => !EksikDamgaDoldur && BKareli;
+
+    /// <summary>
+    /// B-kareli AVI'de çözücünün kareye verdiği zaman (motorun konuma gidip kare seçtiği zaman), karenin gösterim sırasındaki yerinden
+    /// <see cref="Gecikme"/> kare ileridedir (AVI'de her kare bir damga). Program kareleri gösterim sırasıyla numaralar: motora konum
+    /// verirken bu kadar eklenir. Öbür videolarda 0.
+    /// </summary>
+    public long GosterimKaymasi => GosterimSirasiCozulerek ? Gecikme : 0;
 
     /// <summary>Bu videonun (ve kesilen parçasının) okunmasında motora verilen girdi ayarı.</summary>
     public string[] GirdiAyari => EksikDamgaDoldur ? new[] { "-fflags", "+genpts" } : Array.Empty<string>();
@@ -209,7 +219,7 @@ internal static class Inceleme
         v.Genislik = (int)(Json.Tam(goruntu, "width") ?? 0);
         v.Yukseklik = (int)(Json.Tam(goruntu, "height") ?? 0);
         v.KareHizi = Oran(Json.Yazi(goruntu, "avg_frame_rate")) ?? Oran(Json.Yazi(goruntu, "r_frame_rate")) ?? 0;
-        v.BKareli = (Json.Tam(goruntu, "has_b_frames") ?? 0) > 0;
+        v.Gecikme = (int)Math.Max(0, Math.Min(16, Json.Tam(goruntu, "has_b_frames") ?? 0));
         v.Tb = ZamanTabaniOku(Json.Yazi(goruntu, "time_base") ?? "1/1000") ?? throw new VideoHatasi("Video okunamadı (zaman tabanı geçersiz).");
         v.Donus = Donus(goruntu);
         var sar = Oran(Json.Yazi(goruntu, "sample_aspect_ratio")) ?? 1;
@@ -248,7 +258,91 @@ internal static class Inceleme
             throw new VideoHatasi("Video okunamadı (görüntü boyutu yok).");
         }
 
+        if (v.KapAdi.Split(',').Any(k => k is "avi") && v.Kodek == "mpeg4" && v.BKareli && await PaketliBKareAsync(yol, iptal).ConfigureAwait(false))
+        {
+            throw new VideoHatasi("Bu video eski bir XviD / DivX biçiminde (B-kareler paketlenmiş). Relios Kırp bu biçimi kayıpsız kesemiyor.");
+        }
+
         return v;
+    }
+
+    /// <summary>
+    /// AVI'deki MPEG-4 görüntüsünde B-kareler "paketlenmiş" mi (eski XviD / DivX: bir pakette iki kare, ardından boş bir yer tutucu).
+    /// Paket sınırı kare sınırı olmadığı için böyle bir video paket paket kopyalanarak doğru kesilemez (parçalar çözülemiyordu). İşaret,
+    /// motorun çözücüsünün de baktığı kullanıcı verisi: "DivX503b1393p" ya da "DivX5Build1234p" (sondaki p).
+    /// </summary>
+    private static async Task<bool> PaketliBKareAsync(string yol, CancellationToken iptal)
+    {
+        var veri = new List<byte>();
+        var r = await Surec.CalistirAsync(Motor.Ffprobe, new[]
+        {
+            "-v", "error", "-select_streams", "V:0", "-read_intervals", "%+#3", "-show_streams", "-show_packets", "-show_data", "-of", "default", yol,
+        }, iptal, s => VeriSatiri(s, veri), ciktiTopla: false).ConfigureAwait(false);
+        iptal.ThrowIfCancellationRequested();
+        return r.Kod == 0 && PaketliIsareti(veri);
+    }
+
+    /// <summary>Motorun onaltılık döküm satırı ("00000000: 0000 01b0 …  ....."): 10 karakterlik başlıktan sonraki 41 karakter.</summary>
+    internal static void VeriSatiri(string s, List<byte> veri)
+    {
+        if (s.Length <= 10 || s[8] != ':' || s[9] != ' ' || !s.Take(8).All(Uri.IsHexDigit))
+        {
+            return;
+        }
+
+        var alan = s.Substring(10, Math.Min(41, s.Length - 10)).Replace(" ", "");
+        for (var i = 0; i + 1 < alan.Length; i += 2)
+        {
+            if (byte.TryParse(alan.Substring(i, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
+            {
+                veri.Add(b);
+            }
+        }
+    }
+
+    /// <summary>"DivX&lt;sürüm&gt;b&lt;yapı&gt;p" ya da "DivX&lt;sürüm&gt;Build&lt;yapı&gt;p" var mı (motorun çözücüsündeki denetimin aynısı).</summary>
+    internal static bool PaketliIsareti(IReadOnlyList<byte> veri)
+    {
+        var m = new string(veri.Select(b => (char)b).ToArray());
+        for (var i = m.IndexOf("DivX", StringComparison.Ordinal); i >= 0; i = m.IndexOf("DivX", i + 1, StringComparison.Ordinal))
+        {
+            var j = i + 4;
+            if (!Rakamlar(m, ref j))
+            {
+                continue;
+            }
+
+            if (string.CompareOrdinal(m, j, "Build", 0, 5) == 0)
+            {
+                j += 5;
+            }
+            else if (j < m.Length && m[j] == 'b')
+            {
+                j++;
+            }
+            else
+            {
+                continue;
+            }
+
+            if (Rakamlar(m, ref j) && j < m.Length && m[j] == 'p')
+            {
+                return true;
+            }
+        }
+
+        return false;
+
+        static bool Rakamlar(string m, ref int j)
+        {
+            var bas = j;
+            while (j < m.Length && m[j] >= '0' && m[j] <= '9')
+            {
+                j++;
+            }
+
+            return j > bas;
+        }
     }
 
     /// <summary>
@@ -315,8 +409,8 @@ internal static class Inceleme
 
     /// <summary>
     /// B-kareli AVI'de paketlerin gösterim zamanı (paketlerde yazmaz): aralık çözülür, her kare hangi paketten çıktıysa (dosyadaki
-    /// yerinden) o paketin gösterim zamanı olur. Çözücü kareleri birkaç paket gecikmeyle verdiği için zamanlar aralıktaki ilk anahtar
-    /// karenin (kapalı GOP'ta kendi sırasında gösterilir) çözme damgasına göre kaydırılır. Eşleşmeyen paket olduğu gibi kalır.
+    /// yerinden) o paketin gösterim zamanı olur. Çözücü kareleri <see cref="Video.Gecikme"/> kare gecikmeyle verdiği için zamanlar o
+    /// kadar geri alınır (karenin gösterim sırasındaki yeri; AVI'de her kare bir damga). Eşleşmeyen paket olduğu gibi kalır.
     /// </summary>
     public static async Task<List<Paket>> GosterimZamanlariAsync(Video v, List<Paket> paketler, double bas, double bit, CancellationToken iptal)
     {
@@ -329,7 +423,7 @@ internal static class Inceleme
         var b = v.Tb.Saniye(v.IlkDamga) + (double.IsInfinity(bit) ? v.Saniye(v.SonDamga) + 3600 : bit);
         var aralik = (bas <= 0 ? "" : a.ToString("0.000000", CultureInfo.InvariantCulture)) + "%" + b.ToString("0.000000", CultureInfo.InvariantCulture);
         var yerdenDts = new Dictionary<long, long>();
-        var kareler = new List<(long Yer, long Zaman, bool Anahtar)>();
+        var kareler = new List<(long Yer, long? Zaman, bool Anahtar)>();
         var r = await Surec.CalistirAsync(Motor.Ffprobe, new[]
         {
             "-v", "error", "-select_streams", "V:0", "-read_intervals", aralik, "-show_packets", "-show_frames",
@@ -342,10 +436,10 @@ internal static class Inceleme
             {
                 yerdenDts[yer] = dts;
             }
-            else if (p.Length >= 4 && p[0] == "frame" && long.TryParse(p[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var zaman) &&
-                     long.TryParse(p[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out var kyer))
+            else if (p.Length >= 4 && p[0] == "frame" && long.TryParse(p[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out var kyer))
             {
-                kareler.Add((kyer, zaman, p[1].Trim() == "1"));
+                // Çözücü boşaltılırken (dosyanın ya da aralığın sonunda) verilen karelerin zamanı yazmaz (N/A).
+                kareler.Add((kyer, long.TryParse(p[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var zaman) ? zaman : null, p[1].Trim() == "1"));
             }
         }, ciktiTopla: false).ConfigureAwait(false);
         iptal.ThrowIfCancellationRequested();
@@ -355,31 +449,88 @@ internal static class Inceleme
             return paketler;
         }
 
+        var dtsdenZaman = GosterimZamanlari(yerdenDts, kareler, v.Gecikme);
+        return dtsdenZaman is null ? paketler : paketler.Select(x => dtsdenZaman.TryGetValue(x.Dts, out var z) ? new Paket(z, x.Dts, x.Anahtar, x.Ozet) : x).ToList();
+    }
+
+    /// <summary>
+    /// Çözme damgasından gösterim zamanına (<see cref="GosterimZamanlariAsync"/>). <paramref name="kareler"/> çözücünün verdiği sırayla
+    /// (gösterim sırası): kare hangi paketten çıktı (dosyadaki yer), çözücünün zamanı (yoksa null), anahtar mı. Aralıkta çözülmüş anahtar
+    /// kare yoksa null. Zaman, çözücünün zamanından <paramref name="gecikme"/> geri alınır: kapalı GOP'ta anahtar kare kendi sırasında
+    /// gösterilir; açık GOP'ta ondan sonra gelip ondan önce gösterilen kareler (aralığın başında çözülemezler) kadar sonra.
+    /// </summary>
+    internal static Dictionary<long, long>? GosterimZamanlari(IReadOnlyDictionary<long, long> yerdenDts, IReadOnlyList<(long Yer, long? Zaman, bool Anahtar)> kareler, long gecikme)
+    {
         long? kayma = null;
+        long ilkDts = 0;
         foreach (var k in kareler)
         {
-            if (k.Anahtar && yerdenDts.TryGetValue(k.Yer, out var d))
+            if (k.Anahtar && k.Zaman is not null && yerdenDts.TryGetValue(k.Yer, out var d))
             {
-                kayma = k.Zaman - d;
+                kayma = gecikme;
+                ilkDts = d;
                 break;
             }
         }
 
         if (kayma is null)
         {
-            return paketler;
+            return null;
         }
 
         var dtsdenZaman = new Dictionary<long, long>();
+        var verilen = new HashSet<long>();
         foreach (var k in kareler)
         {
-            if (yerdenDts.TryGetValue(k.Yer, out var d))
+            if (k.Zaman is long z && yerdenDts.TryGetValue(k.Yer, out var d))
             {
-                dtsdenZaman[d] = k.Zaman - kayma.Value;
+                dtsdenZaman[d] = z - kayma.Value;
+                verilen.Add(z - kayma.Value);
             }
         }
 
-        return paketler.Select(x => dtsdenZaman.TryGetValue(x.Dts, out var z) ? new Paket(z, x.Dts, x.Anahtar, x.Ozet) : x).ToList();
+        // Zamanı yazmayan kareler (çözücünün en son verdikleri): kareler gösterim sırasıyla geldiği için her birine, öncekinin
+        // zamanından büyük ve henüz hiçbir kareye verilmemiş en küçük çözme damgası verilir. Dosyanın sonunda bu tam doğrudur (her
+        // paketin karesi çözülmüştür; gösterim zamanları çözme damgalarıyla aynı kümedir). Eskiden bu kareler çözme damgasıyla kalıyordu:
+        // B-kareli AVI'yi sona yakın bir yerde bitirince son kareler sırasız sanılıp biri dışarıda kalabiliyordu.
+        var bos = yerdenDts.Values.Where(d => d >= ilkDts && !verilen.Contains(d)).Distinct().OrderBy(d => d).ToList();
+        var onceki = long.MinValue;
+        foreach (var k in kareler)
+        {
+            if (!yerdenDts.TryGetValue(k.Yer, out var d))
+            {
+                continue;
+            }
+
+            if (k.Zaman is long z)
+            {
+                onceki = Math.Max(onceki, z - kayma.Value);
+                continue;
+            }
+
+            var i = bos.FindIndex(x => x > onceki);
+            if (i >= 0 && !dtsdenZaman.ContainsKey(d))
+            {
+                dtsdenZaman[d] = bos[i];
+                onceki = bos[i];
+                bos.RemoveAt(i);
+            }
+        }
+
+        // Karesi hiç çıkmayan paketler (açık GOP'ta aralığın başındaki anahtar kareden sonra gelip ondan önce gösterilenler; önceki
+        // kareler olmadan çözülemezler): kalan zamanlar sırayla verilir (anahtar karenin hemen öncesi).
+        foreach (var d in yerdenDts.Values.Where(x => x >= ilkDts && !dtsdenZaman.ContainsKey(x)).Distinct().OrderBy(x => x).ToList())
+        {
+            if (bos.Count == 0)
+            {
+                break;
+            }
+
+            dtsdenZaman[d] = bos[0];
+            bos.RemoveAt(0);
+        }
+
+        return dtsdenZaman;
     }
 
     /// <summary>"pts,dts,flags[,hash]" satırı. N/A olan damga sonra komşularından doldurulur (long.MinValue).</summary>

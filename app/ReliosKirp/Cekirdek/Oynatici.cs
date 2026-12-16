@@ -50,7 +50,8 @@ internal sealed class Oynatici : IDisposable
         }
     }
 
-    public void Baslat(Video v, double t, int w, int h, int sesIzi)
+    /// <param name="anahtar">Başlangıçtaki karenin (ya da hemen öncesinin) anahtar karesi, biliniyorsa (bkz. Kareler.KonumArgumanlari).</param>
+    public void Baslat(Video v, double t, int w, int h, int sesIzi, long? anahtar = null)
     {
         Durdur();
         var kusak = ++_kusak;
@@ -75,7 +76,7 @@ internal sealed class Oynatici : IDisposable
             }
         }
 
-        var ss = Arguman.Mikro(Math.Max(0, v.Tb.MikroAsagi(v.Damga(_bas)) - v.BaslangicUs));
+        var ss = Kareler.KonumArgumanlari(v, v.Damga(_bas), anahtar);
         var fps = Math.Min(60, v.KareHizi > 1 ? v.KareHizi : 30);
         var fpsYazi = fps.ToString("0.###", CultureInfo.InvariantCulture);
         _ = Task.Run(() => GoruntuAsync(v, ss, fps, fpsYazi, w, h, kusak, cts.Token));
@@ -85,6 +86,8 @@ internal sealed class Oynatici : IDisposable
             _ = Task.Run(() => SesAsync(v, ss, sesIzi, ses, kusak, cts.Token));
         }
     }
+
+    private static string[] Birlestir(params string[][] parcalar) => parcalar.SelectMany(x => x).ToArray();
 
     /// <summary>Gösterilen kareyi geri verir: belleği sonraki karede yeniden kullanılır (saniyede yüzlerce MB ayrılmasın).</summary>
     public void Birak(Kare k)
@@ -195,21 +198,23 @@ internal sealed class Oynatici : IDisposable
         }
     }
 
-    private async Task GoruntuAsync(Video v, string ss, double fps, string fpsYazi, int w, int h, int kusak, CancellationToken iptal)
+    private async Task GoruntuAsync(Video v, (string[] Girdi, long Hedef) ss, double fps, string fpsYazi, int w, int h, int kusak, CancellationToken iptal)
     {
         string? hata = null;
         try
         {
             var boy = w * h * 4;
             var i = 0;
-            var sonuc = await Surec.CalistirAsync(Motor.Ffmpeg, new[]
+            var hedef = ss.Hedef.ToString(CultureInfo.InvariantCulture);
+            var sonuc = await Surec.CalistirAsync(Motor.Ffmpeg, Birlestir(new[] { "-hide_banner", "-nostdin", "-v", "error" }, ss.Girdi, new[]
             {
-                "-hide_banner", "-nostdin", "-v", "error", "-ss", ss, "-i", v.Yol, "-map", "0:V:0", "-an", "-sn",
-                // start_time=0: değişken kare hızında ilk kare gecikse de görüntü sesin gerisine ya da önüne düşmez.
-                "-vf", "fps=" + fpsYazi + ":start_time=0,scale=" + w.ToString(CultureInfo.InvariantCulture) + ":" + h.ToString(CultureInfo.InvariantCulture) +
-                       ":flags=bilinear,format=bgra",
+                "-i", v.Yol, "-map", "0:V:0", "-an", "-sn",
+                // Konumdaki kareden başlar, zaman oradan sayılır (bkz. Kareler.KonumArgumanlari). start_time=0: değişken kare hızında
+                // ilk kare gecikse de görüntü sesin gerisine ya da önüne düşmez.
+                "-vf", "trim=start_pts=" + hedef + ",setpts=PTS-(" + hedef + "),fps=" + fpsYazi + ":start_time=0,scale=" +
+                       w.ToString(CultureInfo.InvariantCulture) + ":" + h.ToString(CultureInfo.InvariantCulture) + ":flags=bilinear,format=bgra",
                 "-f", "rawvideo", "-",
-            }, iptal, ikili: async akis =>
+            }), iptal, ikili: async akis =>
             {
                 while (!iptal.IsCancellationRequested)
                 {
@@ -281,17 +286,21 @@ internal sealed class Oynatici : IDisposable
         }
     }
 
-    private async Task SesAsync(Video v, string ss, int sesIzi, SesCikisi ses, int kusak, CancellationToken iptal)
+    private async Task SesAsync(Video v, (string[] Girdi, long Hedef) ss, int sesIzi, SesCikisi ses, int kusak, CancellationToken iptal)
     {
         try
         {
-            await Surec.CalistirAsync(Motor.Ffmpeg, new[]
+            // Görüntünün ilk karesinin dosyadaki zamanından (örnek doğruluğuyla; zaman oradan sayılır).
+            var basUs = v.Tb.MikroAsagi(ss.Hedef);
+            var bas = Arguman.Mikro(basUs);
+            var kes = basUs > 0 ? "atrim=start=" + bas + "," : "";
+            await Surec.CalistirAsync(Motor.Ffmpeg, Birlestir(new[] { "-hide_banner", "-nostdin", "-v", "error" }, ss.Girdi, new[]
             {
-                "-hide_banner", "-nostdin", "-v", "error", "-ss", ss, "-i", v.Yol, "-map", "0:a:" + sesIzi.ToString(CultureInfo.InvariantCulture),
+                "-i", v.Yol, "-map", "0:a:" + sesIzi.ToString(CultureInfo.InvariantCulture),
                 // Ses görüntüyle aynı anda başlar: geç başlayan izin başı ve izdeki boşluklar sessizlikle dolar.
-                "-vn", "-sn", "-af", "aresample=async=1:first_pts=0",
+                "-vn", "-sn", "-af", kes + "asetpts=PTS-(" + bas + ")/TB,aresample=async=1:first_pts=0",
                 "-ac", "2", "-ar", SesCikisi.Hz.ToString(CultureInfo.InvariantCulture), "-f", "s16le", "-",
-            }, iptal, ikili: akis => ses.CalAsync(akis, () =>
+            }), iptal, ikili: akis => ses.CalAsync(akis, () =>
             {
                 lock (_kilit)
                 {

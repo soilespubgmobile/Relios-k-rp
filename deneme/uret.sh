@@ -53,6 +53,11 @@ $F -f lavfi -i "$(V 640x360 30 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v mpe
 # aynı anda başlamalı; AVI aradaki farkı saklayamaz).
 $F -f lavfi -i "$(V 640x360 30 8)" -f lavfi -i "$(A 8)" -map 0 -map 1 -c:v libx264 -threads 4 -preset veryfast -bf 3 -g 60 -pix_fmt yuv420p -c:a libmp3lame -b:a 128k q2_avi_bkare.avi
 $F -f lavfi -i "$(V 640x360 30 8)" -f lavfi -i "$(A 8)" -map 0 -map 1 -c:v mjpeg -q:v 4 -pix_fmt yuvj420p -c:a pcm_s16le q3_avi_pcm.avi
+# Açık GOP'lu B-kareli AVI: XviD / DivX'in varsayılanı (anahtar kareden sonra gelen iki kare ondan önce gösterilir) ve H.264. Paketlenmiş
+# B-kareli XviD açılmamalı (anlaşılır bir iletiyle).
+$F -f lavfi -i "$(V 640x360 25 10)" -f lavfi -i "$(A 10)" -map 0 -map 1 -c:v mpeg4 -threads 1 -bf 2 -g 50 -q:v 4 -c:a libmp3lame -b:a 128k q4_avi_xvid_acikgop.avi
+$F -f lavfi -i "$(V 640x360 25 10)" -f lavfi -i "$(A 10)" -map 0 -map 1 -c:v libx264 -threads 4 -preset veryfast -bf 3 -g 50 -keyint_min 50 -sc_threshold 0 -x264-params open-gop=1 -pix_fmt yuv420p -c:a libmp3lame -b:a 128k q5_avi_h264_acikgop.avi
+$F -f lavfi -i "$(V 640x360 25 4)" -f lavfi -i "$(A 4)" -map 0 -map 1 -c:v libxvid -threads 1 -bf 2 -g 50 -q:v 4 -c:a libmp3lame -b:a 128k p_xvid_paketli.avi
 $F -f lavfi -i "$(V 640x360 60 12)" -f lavfi -i "$(G 48000 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 120 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 160k -movflags +frag_keyframe+empty_moov+delay_moov s_parcali.mp4
 $F -f lavfi -i "$(V 640x360 60 12)" -f lavfi -i "$(G 44100 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 0 -g 120 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 96k t_gurultu.mov
 $F -f lavfi -i "$(V 640x360 30 12)" -itsoffset 2.5 -f lavfi -i "$(A 8)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 0 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 128k u_gec_ses.mp4

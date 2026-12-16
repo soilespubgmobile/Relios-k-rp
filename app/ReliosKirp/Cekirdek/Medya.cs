@@ -42,22 +42,56 @@ internal static class Kareler
     }
 
     /// <summary>
-    /// Damgası verilen kare. <paramref name="hizli"/> ise en yakın önceki anahtar kare (küçük resim için; çok hızlı), değilse tam kare.
+    /// Motorun önizlemede (kare, oynatma) konuma gitmesi: girdiden önceki ayarlar ve istenen karenin motordaki damgası (dosyadaki zaman
+    /// olduğu gibi kalır, "-copyts"). Kare, süzgeçte damgasıyla seçilir (<c>trim=start_pts</c>). Eskiden motora saniye verilip konum
+    /// orada aranıyordu: motorun saniyeyi neye göre saydığı kaba göre değişiyor (TS / MPEG-PS'de ilk karenin yerinden) ve önizleme bir
+    /// sonraki kareyi gösterebiliyordu; açık GOP'ta anahtar kareden sonra gelip ondan önce gösterilen kareler (yalnızca önceki anahtar
+    /// kareden çözülebilirler) atlanıp anahtar kare gösteriliyordu. Bu yüzden 0,5 sn geriden okunur (dosyanın başına yakınsa baştan:
+    /// motor B-kareli videoda gidilecek yeri 0,13 sn geri alır ve başa bu kadar yakın bir yer AVI ve FLV'de yanlış kareye gidiyordu).
+    /// B-kareli AVI'de çözücünün damgası gösterim sırasından ileridedir (<see cref="Video.GosterimKaymasi"/>; önizleme işaretlenen
+    /// kareden 1-2 kare öncesini gösteriyordu). Dizinsiz kapta (TS, MPEG-PS, FLV) motor gidilen yerden sonraki ilk anahtar kareden
+    /// başlar: istenen kareden önceki anahtar karenin (<paramref name="anahtar"/>, biliniyorsa) 1 sn öncesine gidilir (kesimdeki pay gibi),
+    /// bilinmiyorsa 10 sn geriye.
     /// </summary>
-    public static async Task<Kare?> AlAsync(Video v, long damga, int w, int h, bool hizli, CancellationToken iptal)
+    internal static (string[] Girdi, long Hedef) KonumArgumanlari(Video v, long damga, long? anahtar = null)
     {
-        var arg = new List<string> { "-hide_banner", "-nostdin", "-v", "error" };
-        if (hizli)
+        var hedef = damga + v.GosterimKaymasi;
+        var geri = hedef - Math.Max(1, v.Tb.DamgaYakin(0.5));
+        if (v.Dizinsiz)
         {
-            arg.Add("-noaccurate_seek");
+            geri = Math.Min(geri, anahtar is long a && a <= damga ? a - v.Tb.DamgaYakin(1) : hedef - v.Tb.DamgaYakin(10));
         }
 
-        arg.AddRange(new[]
+        var girdi = Math.Max(0, v.Tb.MikroAsagi(geri) - v.BaslangicUs);
+        return (girdi < 500_000 ? new[] { "-copyts" } : new[] { "-copyts", "-noaccurate_seek", "-ss", Arguman.Mikro(girdi) }, hedef);
+    }
+
+    /// <summary>
+    /// Damgası verilen kare. <paramref name="hizli"/> ise en yakın önceki anahtar kare (küçük resim için; çok hızlı), değilse tam kare.
+    /// <paramref name="anahtar"/>: karenin (ya da hemen öncesinin) anahtar karesi, biliniyorsa (bkz. <see cref="KonumArgumanlari"/>).
+    /// </summary>
+    public static async Task<Kare?> AlAsync(Video v, long damga, int w, int h, bool hizli, CancellationToken iptal, long? anahtar = null)
+    {
+        var arg = new List<string> { "-hide_banner", "-nostdin", "-v", "error" };
+        var suzgec = "scale=" + w.ToString(CultureInfo.InvariantCulture) + ":" + h.ToString(CultureInfo.InvariantCulture) + ":flags=bilinear,format=bgra";
+        if (hizli)
         {
-            "-ss", Arguman.Mikro(Math.Max(0, v.Tb.MikroAsagi(damga) - v.BaslangicUs)), "-i", v.Yol, "-map", "0:V:0", "-frames:v", "1",
-            "-vf", "scale=" + w.ToString(CultureInfo.InvariantCulture) + ":" + h.ToString(CultureInfo.InvariantCulture) + ":flags=bilinear,format=bgra",
-            "-f", "rawvideo", "-",
-        });
+            // Küçük resim: konumdan önceki anahtar kare yeter (başa çok yakınsa baştan; bkz. KonumArgumanlari).
+            var us = Math.Max(0, v.Tb.MikroAsagi(damga + v.GosterimKaymasi) - v.BaslangicUs);
+            arg.Add("-noaccurate_seek");
+            if (us >= 500_000)
+            {
+                arg.AddRange(new[] { "-ss", Arguman.Mikro(us) });
+            }
+        }
+        else
+        {
+            var (girdi, hedef) = KonumArgumanlari(v, damga, anahtar);
+            arg.AddRange(girdi);
+            suzgec = "trim=start_pts=" + hedef.ToString(CultureInfo.InvariantCulture) + "," + suzgec;
+        }
+
+        arg.AddRange(new[] { "-i", v.Yol, "-map", "0:V:0", "-frames:v", "1", "-vf", suzgec, "-f", "rawvideo", "-" });
         var boy = w * h * 4;
         var tampon = new byte[boy];
         var okunan = 0;

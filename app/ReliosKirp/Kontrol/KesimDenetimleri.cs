@@ -171,15 +171,26 @@ internal static class KesimDenetimleri
             var hepsi = await Inceleme.PaketOkuAsync(yol, "V:0", null, false, CancellationToken.None, v.EksikDamgaDoldur);
             var kareler = hepsi.Select(p => p.Pts).Distinct().OrderBy(x => x).ToList();
             var n = kareler.Count;
-            var durumlar = new List<(int Bas, int Son)> { (0, Math.Min(n - 1, 40)), (n / 3, n / 2), (Math.Max(0, n - 50), n - 1), (n / 4, n - 1) };
+            // Sondan bir önceki kareye kadar: B-kareli videoda temiz bitiş dosyanın son karelerine dayanır (son kare gösterim sırasında
+            // sonda değildir).
+            var durumlar = new List<(int Bas, int Son)>
+            {
+                (0, Math.Min(n - 1, 40)), (n / 3, n / 2), (Math.Max(0, n - 50), n - 1), (n / 4, n - 1), (Math.Max(0, n - 40), Math.Max(1, n - 2)),
+            };
             for (var i = 0; i < 3; i++)
             {
                 var x = rnd.Next(0, Math.Max(1, n - 10));
                 durumlar.Add((x, rnd.Next(x + 1, Math.Min(n, x + 300))));
             }
 
+            // Anahtar karelerin gösterim sırasındaki yeri. B-kareli AVI'de paketlerin damgası çözme sırasıdır (açık GOP'ta anahtar kare
+            // kendinden sonra gelen birkaç kareden sonra gösterilir): aslı çözülüp her karenin hangi paketten çıktığına bakılır.
+            var anahtarYerleri = v.GosterimSirasiCozulerek
+                ? await AnahtarKareYerleriAsync(yol)
+                : hepsi.Where(p => p.Anahtar).Select(p => kareler.BinarySearch(p.Pts)).Distinct().OrderBy(x => x).ToList();
+
             // Tam anahtar karede başlayan parçalar (Shift + → ile gidilen yer): sesin önceki paketlerinin de alınması gereken durum.
-            var anahtarlar = hepsi.Where(p => p.Anahtar).Select(p => kareler.BinarySearch(p.Pts)).Where(x => x > 0 && x < n - 12).Distinct().OrderBy(x => x).ToList();
+            var anahtarlar = anahtarYerleri.Where(x => x > 0 && x < n - 12).ToList();
             if (anahtarlar.Count > 0)
             {
                 durumlar.Add((anahtarlar[0], Math.Min(n - 1, anahtarlar[0] + 20)));
@@ -196,6 +207,7 @@ internal static class KesimDenetimleri
             var kaynakOzetleri = await KareOzetleriAsync(yol);
             r.Dogru(kaynakOzetleri.Count == n, ad + ": kare sayısı (paket " + n.ToString(CultureInfo.InvariantCulture) + ", çözülen " +
                                                kaynakOzetleri.Count.ToString(CultureInfo.InvariantCulture) + ")");
+            await OnizlemeyiDenetleAsync(r, ad, v, yol, kareler, anahtarYerleri, hepsi.Where(p => p.Anahtar).Select(p => p.Pts).ToList());
             foreach (var (si, ei) in durumlar)
             {
                 var bas = kareler[si];
@@ -209,7 +221,7 @@ internal static class KesimDenetimleri
                     var sonuc = await Kesim.KesAsync(v, plan, hedef, null, CancellationToken.None);
                     var d = await Dogrulama.DogrulaAsync(v, plan, sonuc.Yol, CancellationToken.None);
                     var cozulen = await KareOzetleriAsync(sonuc.Yol);
-                    var ilkKare = v.TamBaslangic ? si : hepsi.Where(p => p.Anahtar && p.Pts <= bas).Select(p => kareler.BinarySearch(p.Pts)).DefaultIfEmpty(0).Max();
+                    var ilkKare = v.TamBaslangic ? si : anahtarYerleri.Where(x => x <= si).DefaultIfEmpty(0).Max();
                     var (ok, msg) = Bagimsiz(kaynakOzetleri, cozulen, ilkKare, ei);
                     for (var i = 0; i < asilSesler.Count; i++)
                     {
@@ -283,7 +295,7 @@ internal static class KesimDenetimleri
         }
 
         // Yalnızca ses ve bozuk dosya: anlaşılır Türkçe ileti.
-        foreach (var (dosya, beklenen) in new[] { ("p_yalniz_ses.m4a", "görüntü"), ("r_bozuk.mp4", "okunamadı") })
+        foreach (var (dosya, beklenen) in new[] { ("p_yalniz_ses.m4a", "görüntü"), ("r_bozuk.mp4", "okunamadı"), ("p_xvid_paketli.avi", "XviD") })
         {
             try
             {
@@ -308,10 +320,82 @@ internal static class KesimDenetimleri
         }
     }
 
-    private static async Task<List<string>> KareOzetleriAsync(string yol)
+    /// <summary>
+    /// Önizleme: programın bir kare için gösterdiği görüntü, aslının gösterim sırasındaki aynı karesi mi. Dosyanın başı (motor B-kareli
+    /// videoda konumu geri alır), anahtar karelerin çevresi (açık GOP'ta önce gösterilen kareler), ortası ve sonu.
+    /// </summary>
+    private static async Task OnizlemeyiDenetleAsync(Rapor r, string ad, Video v, string yol, List<long> kareler, List<int> anahtarYerleri, List<long> anahtarDamgalari)
     {
-        var sonuc = await Surec.CalistirAsync(Motor.Ffmpeg, new[] { "-hide_banner", "-nostdin", "-loglevel", "error", "-i", yol, "-map", "0:V:0", "-f", "framemd5", "-" },
-            CancellationToken.None).ConfigureAwait(false);
+        const int W = 64, H = 36;
+        var n = kareler.Count;
+        var asil = await KareOzetleriAsync(yol, "scale=" + W + ":" + H + ":flags=bilinear,format=bgra");
+        if (asil.Count != n)
+        {
+            r.Hata(ad + ": önizleme denetimi için kareler sayılamadı (" + asil.Count.ToString(CultureInfo.InvariantCulture) + " / " + n.ToString(CultureInfo.InvariantCulture) + ")");
+            return;
+        }
+
+        var yerler = new[] { 0, 1, 2, n / 2, n - 2, n - 1 }
+            .Concat(anahtarYerleri.Where(x => x > 0).Take(3).SelectMany(x => new[] { x - 3, x - 2, x - 1, x, x + 1 }))
+            .Where(x => x >= 0 && x < n).Distinct().OrderBy(x => x).ToList();
+        var yanlis = new List<string>();
+        using var md5 = MD5.Create();
+        foreach (var i in yerler)
+        {
+            // Pencere gibi: karenin (ya da hemen öncesinin) anahtar karesi, kare dizininden.
+            var anahtar = anahtarDamgalari.Where(x => x <= kareler[i]).Select(x => (long?)x).DefaultIfEmpty(null).Max();
+            var k = await Kareler.AlAsync(v, kareler[i], W, H, false, CancellationToken.None, anahtar);
+            var ozet = k is null ? "" : BitConverter.ToString(md5.ComputeHash(k.Bgra)).Replace("-", "").ToLowerInvariant();
+            if (ozet != asil[i])
+            {
+                var bulunan = asil.IndexOf(ozet);
+                yanlis.Add(i.ToString(CultureInfo.InvariantCulture) + "→" + (bulunan < 0 ? "?" : bulunan.ToString(CultureInfo.InvariantCulture)));
+            }
+        }
+
+        r.Dogru(yanlis.Count == 0, ad + ": önizleme " + yerler.Count.ToString(CultureInfo.InvariantCulture) + " yerde istenen kareyi gösteriyor" +
+                                   (yanlis.Count > 0 ? " — yanlış (istenen→gösterilen): " + string.Join(" ", yanlis) : ""));
+    }
+
+    /// <summary>Anahtar paketlerden çıkan karelerin gösterim sırasındaki yerleri (aslının tamamı çözülür).</summary>
+    private static async Task<List<int>> AnahtarKareYerleriAsync(string yol)
+    {
+        var anahtarYer = new HashSet<string>();
+        var l = new List<int>();
+        var sira = 0;
+        await Surec.CalistirAsync(Motor.Ffprobe, new[]
+        {
+            "-v", "error", "-select_streams", "V:0", "-show_packets", "-show_frames", "-show_entries", "packet=pos,flags:frame=pkt_pos", "-of", "csv", yol,
+        }, CancellationToken.None, s =>
+        {
+            var p = s.Split(',');
+            if (p.Length >= 3 && p[0] == "packet" && p[2].IndexOf('K') >= 0)
+            {
+                anahtarYer.Add(p[1]);
+            }
+            else if (p.Length >= 2 && p[0] == "frame")
+            {
+                if (anahtarYer.Contains(p[1]))
+                {
+                    l.Add(sira);
+                }
+
+                sira++;
+            }
+        }, ciktiTopla: false).ConfigureAwait(false);
+        return l;
+    }
+
+    private static async Task<List<string>> KareOzetleriAsync(string yol, string? suzgec = null)
+    {
+        var arg = new List<string> { "-hide_banner", "-nostdin", "-loglevel", "error", "-i", yol, "-map", "0:V:0" };
+        if (suzgec is not null)
+        {
+            arg.AddRange(new[] { "-vf", suzgec });
+        }
+
+        arg.AddRange(new[] { "-f", "framemd5", "-" });
+        var sonuc = await Surec.CalistirAsync(Motor.Ffmpeg, arg, CancellationToken.None).ConfigureAwait(false);
         var l = new List<string>();
         foreach (var s in sonuc.Cikti.Split('\n'))
         {

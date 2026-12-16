@@ -71,15 +71,20 @@ internal static class Kesim
 
         var p = new KesimPlani { BasDamga = bas, BitDamga = bit };
 
-        // 1) Başlangıçtan önceki (ya da aynı) anahtar kare.
+        // 1) Başlangıçtan önceki (ya da aynı) anahtar kare. B-kareli AVI'de paketin damgası çözme sırasıdır: açık GOP'ta anahtar kare
+        //    kendinden sonra gelen birkaç kareden sonra gösterilir. Başlangıçtaki kare ondan önce gösteriliyorsa parçada olmazdı (eskiden
+        //    başta 1-3 kare eksik kalabiliyordu): gösterim zamanı çözülerek bulunur, kopyalama yine paketin damgasından yapılır.
         long? anahtar = null;
         foreach (var geri in new[] { 12.0, 65.0, double.PositiveInfinity })
         {
             var bs = v.Saniye(bas);
-            var l = await Inceleme.PaketlerAsync(v, double.IsInfinity(geri) ? 0 : bs - geri, bs + 0.5, iptal).ConfigureAwait(false);
-            foreach (var pk in l)
+            var a = double.IsInfinity(geri) ? 0 : bs - geri;
+            var l = await Inceleme.PaketlerAsync(v, a, bs + 0.5, iptal).ConfigureAwait(false);
+            var gosterim = v.GosterimSirasiCozulerek ? await Inceleme.GosterimZamanlariAsync(v, l, Math.Max(0, a), bs + 2, iptal).ConfigureAwait(false) : l;
+            for (var i = 0; i < l.Count; i++)
             {
-                if (pk.Anahtar && pk.Pts <= bas && (anahtar is null || pk.Pts > anahtar))
+                var pk = l[i];
+                if (pk.Anahtar && gosterim[i].Pts <= bas && (anahtar is null || pk.Pts > anahtar))
                 {
                     anahtar = pk.Pts;
                 }
@@ -234,8 +239,9 @@ internal static class Kesim
     {
         var (bicim, _) = Cikti.Bicim(v);
         var arg = new List<string> { "-hide_banner", "-nostdin", "-loglevel", "warning", "-progress", "pipe:1", "-nostats" };
-        // Konum 0 ise "-ss" verilmez: dizinsiz kaplarda motor başa dönemeyip baştaki saniyeleri atlayabiliyor.
-        var konum = bastan ? 0 : p.SeekUs;
+        // Konum 0 ise "-ss" verilmez: dizinsiz kaplarda motor başa dönemeyip baştaki saniyeleri atlayabiliyor. Başa çok yakınsa da
+        // verilmez: motor B-kareli videoda konumu 0,13 sn geri alır ve AVI / FLV'de başa bu kadar yakın bir konum yanlış yere gidiyor.
+        var konum = bastan || p.SeekUs < 500_000 ? 0 : p.SeekUs;
         // Damgası eksik paket (MPEG-PS) olduğu gibi kopyalanırsa kap yazamaz ("Timestamps are unset"): motor onu doldurur.
         arg.AddRange(v.GirdiAyari);
         if (konum > 0)
