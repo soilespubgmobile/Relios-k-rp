@@ -19,6 +19,10 @@ internal sealed partial class AnaPencere
     private Task? _kareIsi;
     private double? _bekleyenHizli;
     private bool _hizliCalisiyor;
+    private readonly Queue<(int Yon, bool Anahtar)> _adimlar = new();
+    private Task? _adimIsi;
+    private int _adimKusak;
+    private long? _gosterilenDamga;
     private CancellationTokenSource? _anahtarIptal;
 
     /// <summary>Açık video (denetimler için).</summary>
@@ -35,6 +39,9 @@ internal sealed partial class AnaPencere
     internal long? KonumDamga => _konumDamga;
 
     internal bool KareVar => _bitmap is not null;
+
+    /// <summary>Ekrandaki tam kare (yaklaşık ya da oynatma karesiyse boş; denetimler için).</summary>
+    internal long? GosterilenDamga => _gosterilenDamga;
 
     internal SesDalgasi? Dalga => _dalga;
 
@@ -132,6 +139,7 @@ internal sealed partial class AnaPencere
         ++_kareKusak;
         _siradakiKare = null;
         _bekleyenHizli = null;
+        AdimlariBirak();
         _v = v;
         _dizin = new KareDizini(v);
         _dalga = new SesDalgasi();
@@ -143,6 +151,7 @@ internal sealed partial class AnaPencere
         _kaydedildi = false;
         _sonKayit = null;
         _bitmap = null;
+        _gosterilenDamga = null;
         _ekran.Source = null;
         _durumYazi.Visibility = Visibility.Collapsed;
         _klasorDugme.Visibility = Visibility.Collapsed;
@@ -340,8 +349,9 @@ internal sealed partial class AnaPencere
         return Kareler.Sigdir(v, Math.Min(w, 1600), Math.Min(h, 900));
     }
 
-    private void KareyiGoster(Kare k)
+    private void KareyiGoster(Kare k, long? damga = null)
     {
+        _gosterilenDamga = damga;
         if (_bitmap is null || _bitmap.PixelWidth != k.Genislik || _bitmap.PixelHeight != k.Yukseklik)
         {
             _bitmap = new WriteableBitmap(k.Genislik, k.Yukseklik, 96, 96, PixelFormats.Bgr32, null);
@@ -352,7 +362,7 @@ internal sealed partial class AnaPencere
     }
 
     /// <summary>Tam kareye gider: istenen zamandaki (ya da hemen önceki) kare gösterilir; imleç ona oturur.</summary>
-    internal async Task GitAsync(double t)
+    internal async Task GitAsync(double t, bool ekraniBekle = true)
     {
         var v = _v;
         var dizin = _dizin;
@@ -385,7 +395,10 @@ internal sealed partial class AnaPencere
                 _kareIsi = KareleriGosterAsync();
             }
 
-            await _kareIsi;
+            if (ekraniBekle)
+            {
+                await _kareIsi;
+            }
         }
         catch (OperationCanceledException)
         {
@@ -412,7 +425,7 @@ internal sealed partial class AnaPencere
                 var kare = await Kareler.AlAsync(v, d, w, h, false, CancellationToken.None);
                 if (kare is not null && kusak == _kareKusak && ReferenceEquals(v, _v))
                 {
-                    KareyiGoster(kare);
+                    KareyiGoster(kare, d);
                 }
             }
             catch (Exception ex) when (ex is MotorHatasi or IOException)
@@ -434,6 +447,7 @@ internal sealed partial class AnaPencere
         ++_kareIstek;
         ++_kareKusak;
         _siradakiKare = null;
+        AdimlariBirak();
         _konum = Math.Max(0, Math.Min(_cizelge.Sure, t));
         _konumDamga = null;
         _cizelge.KonumAyarla(_konum);
@@ -497,6 +511,7 @@ internal sealed partial class AnaPencere
         {
             _bekleyenHizli = null;
             ++_kareKusak;
+            AdimlariBirak();
             _ = GitAsync(t);
         }
     }
@@ -591,6 +606,7 @@ internal sealed partial class AnaPencere
         ++_kareKusak;
         _siradakiKare = null;
         _bekleyenHizli = null;
+        AdimlariBirak();
         var (w, h) = OnizlemeBoyu();
         // Oynatırken önizleme biraz küçük çözülür (işlemciyi yormasın).
         if (w * h > 1280 * 720)
@@ -682,19 +698,94 @@ internal sealed partial class AnaPencere
         return _konumDamga;
     }
 
-    internal async Task KareAdimAsync(int yon)
+    /// <summary>
+    /// Bir kare ileri / geri. Adımlar (anahtar kare adımları da) sıraya girer ve tek tek uygulanır: ok tuşuna kaç kez basıldıysa
+    /// (basılı tutulunca da) imleç tam o kadar kare gider. Dosyanın o kısmı okunurken gelen basışlar kaybolmaz, okuma bitince uygulanır;
+    /// ekran ara kareleri beklemez, en son kareye yetişir.
+    /// </summary>
+    internal Task KareAdimAsync(int yon) => AdimAsync(yon, false);
+
+    internal Task AnahtarAdimAsync(int yon) => AdimAsync(yon, true);
+
+    private async Task AdimAsync(int yon, bool anahtar)
+    {
+        if (_v is null || yon == 0)
+        {
+            return;
+        }
+
+        _adimlar.Enqueue((Math.Sign(yon), anahtar));
+        if (_adimIsi is null || _adimIsi.IsCompleted)
+        {
+            _adimIsi = AdimlariUygulaAsync();
+        }
+
+        await _adimIsi;
+        if (_kareIsi is { IsCompleted: false } ekran)
+        {
+            await ekran;
+        }
+    }
+
+    private async Task AdimlariUygulaAsync()
+    {
+        try
+        {
+            while (_adimlar.Count > 0)
+            {
+                var (yon, anahtar) = _adimlar.Dequeue();
+                if (anahtar)
+                {
+                    await TekAnahtarAdimAsync(yon, _adimKusak);
+                }
+                else
+                {
+                    await TekKareAdimAsync(yon, _adimKusak);
+                }
+            }
+        }
+        catch
+        {
+            _adimlar.Clear(); // okunamadı: bekleyen basışlar bırakılır (hata adımı isteyene gider)
+            throw;
+        }
+    }
+
+    /// <summary>Bekleyen adımlar bırakılır: başka yere gidildi, oynatma başladı ya da yeni video açıldı.</summary>
+    private void AdimlariBirak()
+    {
+        _adimlar.Clear();
+        ++_adimKusak;
+    }
+
+    /// <summary>Sıradaki adımlar bitene kadar bekler (işaretler son kareye konsun).</summary>
+    private async Task AdimlarBitsinAsync()
+    {
+        while (_adimIsi is { IsCompleted: false } a)
+        {
+            try
+            {
+                await a;
+            }
+            catch (Exception ex) when (ex is VideoHatasi or MotorHatasi or IOException or OperationCanceledException)
+            {
+            }
+        }
+    }
+
+    private async Task TekKareAdimAsync(int yon, int kusak)
     {
         var d = await SuAnkiKareAsync();
         var v = _v;
         var dizin = _dizin;
-        if (d is null || v is null || dizin is null)
+        if (d is null || v is null || dizin is null || kusak != _adimKusak)
         {
             return;
         }
 
         await dizin.HazirlaAsync(v.Saniye(d.Value) + yon * 0.5, CancellationToken.None);
-        // Okuma sürerken başka bir adım atıldıysa onun geldiği yerden, video değiştiyse hiç.
-        if (!ReferenceEquals(v, _v) || _oynatici.Oynuyor)
+        // Okuma sürerken başka yere gidildiyse, video değiştiyse ya da oynatma başladıysa adım atılmaz.
+        if (!ReferenceEquals(v, _v) || _oynatici.Oynuyor || kusak != _adimKusak)
         {
             return;
         }
@@ -703,16 +794,16 @@ internal sealed partial class AnaPencere
         var yeni = yon > 0 ? dizin.Sonraki(buradan) : dizin.Onceki(buradan);
         if (yeni is not null)
         {
-            await GitAsync(v.Saniye(yeni.Value));
+            await GitAsync(v.Saniye(yeni.Value), ekraniBekle: false);
         }
     }
 
-    internal async Task AnahtarAdimAsync(int yon)
+    private async Task TekAnahtarAdimAsync(int yon, int kusak)
     {
         var d = await SuAnkiKareAsync();
         var v = _v;
         var dizin = _dizin;
-        if (d is null || v is null || dizin is null)
+        if (d is null || v is null || dizin is null || kusak != _adimKusak)
         {
             return;
         }
@@ -723,7 +814,7 @@ internal sealed partial class AnaPencere
         foreach (var adim in new[] { 10.0, 30.0, 120.0, 600.0 })
         {
             await dizin.HazirlaAraligiAsync(yon > 0 ? t : Math.Max(0, t - adim), yon > 0 ? t + adim : t, CancellationToken.None, enCok: 600);
-            if (!ReferenceEquals(v, _v) || _oynatici.Oynuyor)
+            if (!ReferenceEquals(v, _v) || _oynatici.Oynuyor || kusak != _adimKusak)
             {
                 return;
             }
@@ -735,20 +826,14 @@ internal sealed partial class AnaPencere
             }
         }
 
-        if (yeni is not null)
-        {
-            await GitAsync(v.Saniye(yeni.Value));
-        }
-        else
-        {
-            await GitAsync(yon > 0 ? _cizelge.Sure : 0);
-        }
+        await GitAsync(yeni is not null ? v.Saniye(yeni.Value) : (yon > 0 ? _cizelge.Sure : 0), ekraniBekle: false);
     }
 
     // ---------------- İşaretler ve parçalar ----------------
 
     internal async Task GirisIsaretleAsync()
     {
+        await AdimlarBitsinAsync();
         var d = await SuAnkiKareAsync();
         if (d is null || _kaydediliyor)
         {
@@ -766,6 +851,7 @@ internal sealed partial class AnaPencere
 
     internal async Task CikisIsaretleAsync()
     {
+        await AdimlarBitsinAsync();
         var d = await SuAnkiKareAsync();
         var v = _v;
         var dizin = _dizin;
@@ -922,6 +1008,7 @@ internal sealed partial class AnaPencere
                     CizimiBirak();
                 }
 
+                AdimlariBirak();
                 _ = GitAsync(v.Saniye(p.Bas));
             };
             _parcaListesi.Children.Add(kap);
@@ -1024,6 +1111,7 @@ internal sealed partial class AnaPencere
             CizimiBirak();
         }
 
+        AdimlariBirak();
         _ = GitAsync(t);
     }
 }
