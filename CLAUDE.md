@@ -11,34 +11,126 @@ Kullanıcıyla her zaman Türkçe konuş. Kısa ve doğrudan ol. Depo herkese a�
 - Çalışma dalı `surum-1.0.0`. **main'e ve sürüm yayınına yalnızca kullanıcı onaylayınca.**
 - Sürüm kuralı: düzeltme 1.0.1, özellik 1.1.0; commit mesajı sürümle başlar.
 - GitHub koşusunu canlı izleme; ~30 dk sonra bak.
+- 16 Aralık 15:13: "şuana kadar ne yaptıysan GitHub'a yükle, yaptığın her şeyi detaylıca yaz, başka Claude'a geçeceğim". Bu notun
+  ve aşağıdaki değişikliklerin yüklenmesi bu istekle yapıldı. Yayın ya da main onayı verilmedi.
+
+## Durum (16 Aralık 2026, 15:19)
+Program yazılmış durumda; yayımlanmadı. Öğleden sonraki değişiklikler `surum-1.0.0`'a yüklendi, **GitHub'daki sonucu daha görülmedi**.
+
+| Ne | Nerede sınandı | Sonuç |
+|---|---|---|
+| Birim denetimleri (motorsuz) | yerel Linux | 76 / 76 |
+| Kesim + doğrulama, 26 video | yerel Linux, aynı motor (9.0.3) | 250 / 250 |
+| Pencere dahil bütün C# kodu | yerel tip denetimi (net48 + WPF tanımları) | derleniyor |
+| Pencere, oynatıcı ve ses değişiklikleri | **çalıştırılmadı** (Windows gerekir) | ilk kez GitHub'da çalışacak |
+| Yeni motor (noise süzgeci + eski kodekler) Windows derlemesi | **yapılmadı** | ilk kez GitHub'da derlenecek (~6,5 dk) |
+
+Önceki koşular (hepsi eski kod): `49743952868` motor derlenemedi; `49749549064` motor ve pencere denetimi düştü (ham PCM yazıcısı eksikti, bu
+yüzden kesimdeki ses denetimi sessizce atlanıyordu); `49755073994` (f54eda4) yalnızca kesimde 3 hata, birim 83 / motor 50 / pencere 43 tamam.
+Bu koşunun `relios-kirp-exe` dosyası aşağıdaki ses, FLV ve MKV hatalarını taşır. Bu oturumda kullanıcıya exe verilmedi.
+
+### Sıradaki işler
+1. `gh run list -R soilespubgmobile/Relios-k-rp` ile son koşuya bak; düşen varsa günlükte `HATA |` satırlarını ara.
+2. `Kontrol/PencereDenetimi.cs`'ye bugünkü pencere değişikliklerinin denetimini ekle (yazılmadı): art arda 10 kare adımı beklemeden istenince
+   tam 10 kare ilerlemeli; kayıt sürerken `Close()` → "Kayıt sürüyor" sorusu, kayıt durur, yarım ya da doğrulanmamış dosya kalmaz, pencere
+   sonra kapanır; "Devam et" denince kayıt biter.
+3. Aşağıdaki açık sorunlar.
+4. Ekran görüntülerine (günlükte `RESIM-BASLA` / `R|`) bu oturumda bakılmadı; görünümü gözden geçir.
+5. Hepsi temizse kullanıcıya exe'yi ver ve yayın için onayını sor. Sonra Relios Ara.
+
+### Açık sorunlar (`yerel/zor-videolar.sh`'nin 19 videosu; CI'da yok)
+190 denetimin 61'i hata verdi. 10 video tam geçti: WMV, OGV, MXF, altyazılı MKV ve MP4, kapak resimli MP4, geç başlayan görüntü (MKV),
+5 karelik video, FLAC'lı MKV, AVCHD. Kalanlar:
+- **`s1_h264.avi` (AVI içinde B-kareli H.264), 5 hata. Önce buna bak:** program "doğrulandı" diyor, ama çıktının çözülen kareleri aslında
+  ardışık bulunamıyor. Gerçek hata olabilir ve programın kendi doğrulaması görmüyor. Nedeni araştırılmadı.
+- **`q1_mjpeg.avi` (AVI içinde PCM), 5 hata:** kareler doğru, programın doğrulaması "ses aslıyla örnek örnek aynı değil" diyor. Kullanıcı bunu
+  "Doğrulanamadı" olarak görür. Ses gerçekten mi kayık, yoksa AVI'nin ses paketi boyu 3 ms'lik payı mı aşıyor, bilinmiyor.
+- **`l1_karisik_ses.mov` 3. iz (ALAC, 44,1 kHz), 8 hata:** bağımsız ölçümde ses kayık ya da kısa; aynı dosyadaki AAC ve PCM izleri aynı.
+  Nedeni bilinmiyor.
+- `g1`, `h1`, `i1`, `j1`, `t1` (gürültülü AAC), 35 hata: programın değil ölçümün kusuru. AAC'nin gürültü ikamesi (PNS) her çözmede farklı
+  gürültü üretir: aynı dosyanın aynı yeri, kesim olmadan, iki farklı yerden okununca fark 0,15; `-aac_pns 0` ile kodlanınca 0. (Ölçüm `t1`'in
+  eşi bir dosyada yapıldı; öbür dördü aynı tür ses olduğu için aynı nedene bağlandı.)
+- `n1_ac3.mp4`, 7 hata: AC-3 çözücüsü de kesim olmadan 0,012 fark veriyor. Sona yakın örneklerdeki 0,13'lük fark ayrıca açıklanmadı.
+- `a_h264_bf3.mov yok`, 1 hata: yalnızca o dosya bu klasörde olmadığı için.
+- Altyazıların içeriğini ne program ne denetimler doğruluyor. Yalnızca görüntü ve ses doğrulanıyor.
+
+## 16 Aralık öğleden sonra yapılanlar
+**1. Kesim: sesin ilk 21 ms'si (gerçek hata).** Başlangıç tam anahtar kareye oturunca ve videoda B-kare yoksa (AV1, B-karesiz H.264; baştan
+ya da Shift + → ile kesmek) motor sesi tam o paketten kopyalıyordu. AAC bir önceki paket olmadan ilk paketi doğru çözemez: parçanın başında
+kısa bozulma. CI'daki 3 hatanın kaynağı. Şimdi MOV / MP4'te ses aynı dosyadan ikinci girdi olarak, anahtar kareden birkaç paket önce okunur
+(`KesimPlani.SesSeekUs / SesOffsetUs / SesEsikUs`, `Kesim.SesPayiUs`); fazlası `noise=drop=…` ile elenir, kalanı başlangıç işareti gizler.
+
+**2. Doğrulama: sahte alarm.** Eski denetim ilk izin ilk 2 saniyesini çözüp bit bit karşılaştırıyordu. Asıl dosya `-ss` ile okununca motor
+ilk ses çerçevesini atladığı için sağlam dosya "Ses aslıyla aynı hizada değil" diye reddediliyordu. PNS yüzünden bu yöntem zaten güvenilmezdi.
+Yerine (`Dogrulama.cs`): **her** ses izinde paketlerin MD5'i, **her** paketin zamanı, başı ve sonu (`SesiDenetle`); PCM'de bütün örnekler
+(`OrnekKarsilastirici`, akarak, az bellekle).
+
+**3. Doğrulama: eksik parçaya "tamam" demesi (en ciddi bulgu).** FLV'de 117 kare istenip 58 kare kaydedilmişti ve doğrulama geçmişti; çünkü
+çıktı kullanıcının işaretiyle değil planla kıyaslanıyordu. `IstenenlerVarMi` artık işaretlenen aralıktaki her karenin parçada olduğunu
+plandan bağımsız denetler.
+
+**4. Kesim: FLV.** Dizinsiz kapta `-ss 0` başa dönemeyip baştaki saniyeleri atlıyor. Konum 0 ise `-ss` verilmiyor; motor "could not seek" derse
+dosya baştan okunarak yeniden kesiliyor.
+
+**5. Kesim: MKV / TS / WebM.** Motor B-kareli MKV'de bir önceki anahtar kareye iniyordu (2 sn fazla), TS'de ses görüntüden 1 sn kadar önce
+başlıyordu. Süzgeçle parça tam işaretlenenin önceki anahtar karesinden başlıyor, ses de o andan.
+
+**6. Sesi olmayan aralık.** Ses izi o aralıkta boşsa (geç başlayan ses) kap izi yazmıyor; eskiden "ses izi sayısı farklı" diye reddediliyordu.
+`SesleriEslestirAsync` izleri eşleştiriyor.
+
+**7. Sağlamlık.** Boş çıktıda doğrulama çöküyordu. `Surec` okuyan taraf hata verirse motoru kapatıyor, hata çıktısının ilk 20 satırını da
+saklıyor. Doğrulamadaki her okuma hatası "doğrulanamadı" sayılıyor (dosya `ad.dogrulanamadi.uz`).
+
+**8. Önizleme (çalıştırılmadı).** `SesCikisi`: duraklatınca bellek bırakılırken arka plan oraya yazabiliyordu (çökme riski), bütün erişim
+kilitli. Geç başlayan ses sessizlikle doluyor (yerelde süresi ölçüldü, doğru). Kare belleği yeniden kullanılıyor. `fps` süzgecine `start_time=0`.
+
+**9. Pencere (çalıştırılmadı).** → basılı tutulunca her kare öncekini iptal ediyordu, ekran donuk kalıyordu (`KareleriGosterAsync`). Kayıt
+sürerken kapatınca yarım dosyanın silinmesi bekleniyor. Durdurma doğrulama sırasında gelirse doğrulanmamış dosya siliniyor. Beklenmedik
+hatada parça "Doğrulanıyor"da takılı kalmıyor. Yeni video açılamazsa eskisinin arka işleri sürüyor. Küçük resimler her çizimde baştan
+yüklenmiyor. Çözücüsü olmayan videoda "önizlenemiyor" yazıyor. Uzak anahtar kare araması 600 sn'ye kadar çalışıyor.
+
+**10. Motor.** `noise` süzgeci (yalnızca `drop` kipi; veriye dokunmaz) ve eski çözücüler: theora, wmv1/2, msmpeg4v1-3, flv, vp6, vp6a, vp6f,
+wmav1, wmapro, adpcm_ms, adpcm_ima_wav (dosya penceresi WMV / OGV / FLV öneriyordu, önizlemeleri boş kalırdı).
+
+**11. Denetimler.** Deneme videosu 17 → 26 (AVI, parçalı MP4, gürültülü MOV, geç ses, MP4 içinde Opus ve MP3, FLV, MPEG-2, PCM'li MKV). Her
+videoda tam anahtar karede başlayan 2 parça daha. MOV / MP4'te bütün ses izlerinin her örneği bağımsız karşılaştırılıyor. Başlangıç işareti
+olmayan kapta parçanın tam önceki anahtar karede başladığı denetleniyor. CI artık `deneme/v` klasörünün tamamını yüklüyor.
 
 ## Program
 - C# WPF, .NET Framework 4.8, tek exe (derleme adı ASCII `Relios Kirp`; kullanıcıya verilen dosya `Relios Kırp.exe`).
   Kurulum yok, yönetici izni yok; yalnızca `%LOCALAPPDATA%\Relios Kırp`a yazar (motor, ayarlar.txt, gunluk.txt).
 - Motor: `motor/derle.sh` (FFmpeg n9.0.3 76c070aa…, dav1d 1.5.5 6c7bee68…; LGPL, `--disable-network`, yalnızca file / pipe).
-  CI'da derlenir, önbellekte durur; exe'ye gömülür (`motor/ffmpeg.exe`, `motor/ffprobe.exe`, `lisans/*`).
-- Kesim (`Cekirdek/Kesim.cs`): başlangıçtan önceki anahtar kareye `-ss`, işaretlenen kare `-itsoffset` ile 0 (tam sayı µs),
-  temiz bitiş (çözme sırasında, içeride kalanların hepsi dışarıdakilerden önce gösteriliyor; sonda 0-3 fazla kare olabilir, boşluk
-  asla), `-c copy`, bütün ses / altyazı / bölümler. MOV/MP4'te düzenleme listesiyle tam başlangıç; MKV / WebM / TS / AVI anahtar
-  kareden. Yarım dosya `ad.<pid>.part.uz`, bitince var olanın üzerine yazmadan yerleşir.
-- Doğrulama (`Cekirdek/Dogrulama.cs`): görüntü ve ses paketlerinin MD5'i aslıyla; damga eşlemesi; ilk karenin zamanı 0 (MOV);
-  son kare; baş ve sonun hatasız çözülmesi (dizinsiz kaplarda ya da ≤30 sn'de tamamı); MOV'da ses örnekleri ±4 örnek.
-  Doğrulanamayan çıktı silinmez: `ad.dogrulanamadi.uz`.
-- Pencere (`Arayuz/`): önizleme (motor BGRA kare verir; oynatırken ses waveOut ile, saat sestir), kare kare (KareDizini),
-  zaman çizelgesi (küçük resimler, ses dalgası, anahtar kareler, parçalar, seçim; Ctrl + tekerlek yakınlaştırır), parçalar,
-  kayıt yeri (Windows'un klasör seçme penceresi), Kaydet (parça başına plan → kesim → doğrulama, ilerleme, durdurma).
-- Kısayollar: Boşluk oynat / duraklat, ← → kare, Shift + ← → anahtar kare, Home / End, I / O, Enter parça ekle, Esc seçimi
-  kaldır, Ctrl + O, Ctrl + S, + / − yakınlaştır.
+  CI'da derlenir, önbellekte durur (anahtar: derle.sh + SURUMLER); exe'ye gömülür (`motor/ffmpeg.exe`, `motor/ffprobe.exe`, `lisans/*`).
+- Kesim (`Cekirdek/Kesim.cs`): başlangıçtan önceki anahtar kare, işaretlenen kare `-itsoffset` ile 0 (tam sayı µs), temiz bitiş (çözme
+  sırasında, içeride kalanların hepsi dışarıdakilerden önce gösteriliyor; sonda 0-3 fazla kare olabilir, boşluk asla), `-c copy`, bütün ses /
+  altyazı / bölümler. Komut satırı `Kesim.Argumanlar`. MOV / MP4'te düzenleme listesiyle tam başlangıç; öbür kaplarda anahtar kareden.
+  Yarım dosya `ad.<pid>.part.uz`, bitince var olanın üzerine yazmadan yerleşir.
+- Doğrulama (`Cekirdek/Dogrulama.cs`): görüntü ve ses paketlerinin MD5'i (PCM'de örnekler); her paketin zamanı; istenen her kare parçada;
+  ilk karenin zamanı 0 (MOV); son kare; sesin başı ve sonu; baş ve sonun hatasız çözülmesi (dizinsiz kaplarda ya da ≤30 sn'de tamamı).
+- Pencere (`Arayuz/`): önizleme (motor BGRA kare verir; oynatırken ses waveOut ile, saat sestir), kare kare (KareDizini), zaman çizelgesi
+  (küçük resimler, ses dalgası, anahtar kareler, parçalar, seçim; Ctrl + tekerlek yakınlaştırır), parçalar, kayıt yeri, Kaydet.
+- Kısayollar: Boşluk oynat / duraklat, ← → kare, Shift + ← → anahtar kare, Home / End, I / O, Enter parça ekle, Esc seçimi kaldır,
+  Ctrl + O, Ctrl + S, + / − yakınlaştır.
 
-## Denetimler
-- `--birim-kontrol <rapor>` (motorsuz; `Kontrol/BirimDenetimleri.cs` Linux'ta da derlenir), `--motor-kontrol <rapor>`,
-  `--kesim-kontrol <rapor> --videolar <klasör>`, `--pencere-kontrol <rapor> --ekran <klasör> --videolar <klasör>`.
-  Denetimler geçici bir klasörde çalışır (kullanıcının klasörüne dokunmaz).
-- Deneme videoları: `deneme/uret.sh <klasör>` (Ubuntu'nun FFmpeg'iyle, 17 dosya; r_bozuk ve p_yalniz_ses açılmamalı).
+## Denetimler ve yerel araçlar
+- CI: `--birim-kontrol <rapor>`, `--motor-kontrol <rapor>`, `--kesim-kontrol <rapor> --videolar <klasör>`,
+  `--pencere-kontrol <rapor> --ekran <klasör> --videolar <klasör>`. Geçici klasörde çalışır, kullanıcının klasörüne dokunmaz.
 - Exe ve ekran görüntüleri günlüğe base64 yazılır (`EXE-BASLA` / `E|`, `RESIM-BASLA` / `R|`).
-- Yerel (Linux) çekirdek denemesi: geçici net8.0 projesi Cekirdek + Kontrol/Rapor + BirimDenetimleri + KesimDenetimleri'ni derler,
-  `Motor.DenemeYollari` ile sistem FFmpeg'i kullanılır (FFmpeg 6.1'de AV1 başlangıcı hatalı: yalnızca CI'daki 9.0.3 sonucu geçerli).
+- **Yerelde (Linux) GitHub'ı beklemeden:** çalışma ortamı oturumla birlikte silinir, yeniden kurmak ~5 dk sürer.
+  ```
+  apt-get install -y dotnet-sdk-10.0 meson ninja-build nasm pkg-config     # ffmpeg 6.1 de gerekir (deneme videoları için)
+  bash yerel/tip-denetimi.sh app/ReliosKirp ReliosKirp                     # pencere dahil bütün kod derleniyor mu
+  bash yerel/motor.sh                                                      # motorun aynısı, Linux'ta
+  bash deneme/uret.sh /home/claude/calisma/v && bash yerel/dene.sh birim && bash yerel/dene.sh kesim /home/claude/calisma/v
+  bash yerel/zor-videolar.sh /home/claude/calisma/zor && bash yerel/dene.sh kesim /home/claude/calisma/zor
+  ```
+  Tip denetimi GitHub'ın bulduğu derleme hatasının aynısını bulduğu görülerek sınandı; XAML'i denetlemez, programı çalıştırmaz.
+- Bu ortamda NuGet kapalı: gerçek exe yalnızca GitHub'da derlenir.
 
-## Durum
-- 16 Aralık: çekirdek yerelde 14 biçimde 125 / 131 (kalan 6'sı yalnızca yerel FFmpeg 6.1'in AV1 hatası). Pencere, denetimler ve
-  CI yazıldı; ilk GitHub koşusu bekleniyor.
+## Öğrenilenler
+- MOV'da `-ss` görüntünün anahtar karesine gider, ses o karenin **dts**'ine göre konumlanır: B-kare varsa önünde kendiliğinden pay kalır, yoksa
+  kalmaz. MKV'de motor B-kareli videoda 130 ms geriye nişan alır, bu yüzden bir önceki anahtar kareye iner.
+- Sıkıştırılmış sesin çözülmüş örnekleri bit bit karşılaştırılmaz (PNS, AC-3, Opus); paketler ve zamanları karşılaştırılır.
+- 16 bite çevirince yuvarlama farkı çıkar; bağımsız ses denetimi bu yüzden kayan noktalı örnekle, -74 dB sınırıyla çalışır (PCM'de 0).
+- `-f null` ile çözme denetiminde `-enc_time_base demux` gerekir, yoksa yuvarlanan damgalar hata gibi görünür.
+- Parçalı MP4 denemesi `delay_moov` ile üretilmeli; onsuz ses dolgusu işaretlenmez ve ölçüm kayar.

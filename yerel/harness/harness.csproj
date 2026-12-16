@@ -1,0 +1,25 @@
+<!-- Yerel (Linux) deneme: programın çekirdeği ve pencere gerektirmeyen denetimleri. Programa girmez. NuGet gerekmez. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>harness</AssemblyName>
+    <RootNamespace>Harness</RootNamespace>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>$(NoWarn);CS1591;CA1416;CS8618;SYSLIB0014;CS0436</NoWarn>
+    <UseAppHost>false</UseAppHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../app/ReliosKirp/GlobalUsings.cs" />
+    <Compile Include="../../app/ReliosKirp/Cekirdek/*.cs" />
+    <Compile Include="../../app/ReliosKirp/Kontrol/Rapor.cs" />
+    <Compile Include="../../app/ReliosKirp/Kontrol/BirimDenetimleri.cs" />
+    <Compile Include="../../app/ReliosKirp/Kontrol/KesimDenetimleri.cs" />
+    <Compile Include="Ana.cs" />
+    <Compile Include="Dene.cs" />
+  </ItemGroup>
+</Project>
