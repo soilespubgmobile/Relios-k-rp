@@ -20,6 +20,12 @@ Kullanıcıyla her zaman Türkçe konuş. Kısa ve doğrudan ol. Depo herkese a�
 **Yayın / main onayı hâlâ yok** (16:55'te soruldu, yanıt gelmedi; onaysız yapma). Kullanıcıya verilen son exe'ler: Kırp 45b7efc
 (`b8974e5a…`), Ara 92d32eb (`53956b76…`). Sonrakilerin exe'si verilmedi.
 
+**Sonraki oturum (21:20-): feff06c GitHub'da yeşil** (CI 49869655864, iki Windows: birim 116, motor 50, kesim 372, pencere 63; açılış
+denetimi tamam: pencere 1143 ms, bellek 59 MB, boşta işlemci 0, kapanış 29 ms). **Exe kullanıcıya verildi** (21:50): `Relios Kırp.exe`,
+31.344.128 bayt, SHA-256 `8fba95b61e42271dfa224aa0cc68fbe46c65622e2719aca01b9035635cde460b`. **main + 1.0.0 onayı yeniden soruldu, yanıt
+bekleniyor (onaysız yapma).** Aşağıdaki "Yapılacaklar" 1-2 yapıldı. Aynı oturumda Ara'ya kullanıcının seçtiği a + b ve 4 hata düzeltmesi
+(Ara notu).
+
 **GitHub'da görülenler:**
 - Kırp fb2d1a6 (açık GOP, iki kopya, `.part`; aşağıdaki "Kapsamlı inceleme"): CI 49836135396 iki Windows'ta yalnızca kesim denetiminde düştü
   (birim, motor, pencere, açılış geçti): `q2_avi_bkare.avi kare 180-238 | bağımsız: çıktının kareleri aslında ardışık bulunamadı`. Eski ve
