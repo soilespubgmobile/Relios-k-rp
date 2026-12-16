@@ -282,8 +282,15 @@ internal static class Dogrulama
 
         arg.AddRange(new[] { "-i", yol, "-map", "0:a:0", "-t", "2", "-ac", "2", "-ar", "48000", "-f", "s16le", "-" });
         using var ms = new MemoryStream();
-        await Surec.CalistirAsync(Motor.Ffmpeg, arg, iptal, ikili: async akis => await akis.CopyToAsync(ms).ConfigureAwait(false)).ConfigureAwait(false);
+        var r = await Surec.CalistirAsync(Motor.Ffmpeg, arg, iptal, ikili: async akis => await akis.CopyToAsync(ms).ConfigureAwait(false)).ConfigureAwait(false);
         iptal.ThrowIfCancellationRequested();
+        if (r.Kod != 0)
+        {
+            // Okunamayan ses "aynı" sayılmaz: doğrulama yapılamadı.
+            Gunluk.Yaz("Ses örnekleri okunamadı (" + Path.GetFileName(yol) + "): " + r.Hata);
+            throw new DogrulamaHatasi("Ses örnekleri okunamadı.");
+        }
+
         return ms.ToArray();
     }
 

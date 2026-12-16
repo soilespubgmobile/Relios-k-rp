@@ -39,13 +39,13 @@ ninja -C "$KOK/dav1d-derle" install
 
 # FFmpeg: yalnızca okuma, kopyalayarak yazma ve önizleme için gerekenler. Ağ (protokoller, ağ kitaplıkları) yok.
 DEMUX=mov,matroska,mpegts,mpegps,avi,flv,asf,mxf,wav,w64,aiff,mp3,aac,ac3,eac3,flac,ogg,h264,hevc,ivf,obu,m4v,mpegvideo,dv,nut
-MUX=mov,mp4,matroska,webm,mpegts,avi,nut,null,framemd5,framecrc,md5,rawvideo,s16le,f32le,wav
+MUX=mov,mp4,matroska,webm,mpegts,avi,nut,null,framemd5,framecrc,md5,rawvideo,pcm_s16le,pcm_f32le,wav
 DEC=h264,hevc,libdav1d,vp8,vp9,mpeg4,h263,mpeg1video,mpeg2video,prores,mjpeg,dnxhd,dvvideo,rawvideo,qtrle,v210,ffv1,utvideo,huffyuv,vc1,wmv3
 DEC=$DEC,aac,aac_latm,ac3,eac3,mp3,mp3float,mp2,mp2float,opus,vorbis,flac,alac,dca,truehd,wmav2
 DEC=$DEC,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_u8,pcm_s8,pcm_alaw,pcm_mulaw,pcm_bluray,pcm_dvd
 ENC=rawvideo,wrapped_avframe,pcm_s16le,pcm_f32le
 PARSE=h264,hevc,av1,vp8,vp9,mpeg4video,mpegvideo,mjpeg,h263,vc1,dnxhd,aac,aac_latm,ac3,mpegaudio,opus,vorbis,flac,dca
-BSF=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,extract_extradata,vp9_superframe,vp9_superframe_split,av1_frame_split,av1_frame_merge,dump_extra,null,setts,mpeg4_unpack_bframes,pcm_rechunk
+BSF=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,extract_extradata,vp9_superframe,vp9_superframe_split,av1_frame_split,av1_frame_merge,dump_extradata,null,setts,mpeg4_unpack_bframes,pcm_rechunk
 FILT=scale,format,fps,setpts,asetpts,aresample,aformat,null,anull,trim,atrim,select,aselect,transpose,hflip,vflip,rotate,pad,crop,copy
 
 mkdir -p "$KOK/ffmpeg-derle"
@@ -79,6 +79,29 @@ if [ "$ACIK_PROTOKOL" != "2" ]; then
   echo "HATA: file ve pipe protokolleri açık değil ($ACIK_PROTOKOL)"; exit 1
 fi
 echo "OK | motorda ağ desteği yok (CONFIG_NETWORK 0; açık protokoller yalnızca file ve pipe)"
+
+# İstenen her parça gerçekten derlendi mi (yapılandırma adı yanlış yazılan parçayı uyarıyla atlar; burada derleme durur).
+EKSIK=0
+denetle() {
+  local tur="$1" ad
+  local -a adlar
+  IFS=',' read -ra adlar <<<"$2"
+  for ad in "${adlar[@]}"; do
+    if ! grep -qE "^#define CONFIG_${ad^^}_${tur} 1" <<<"$YAPILANDIRMA"; then
+      echo "HATA: istenen parça derlenmedi: $ad ($tur)"
+      EKSIK=$((EKSIK + 1))
+    fi
+  done
+}
+denetle DEMUXER "$DEMUX"
+denetle MUXER "$MUX"
+denetle DECODER "$DEC"
+denetle ENCODER "$ENC"
+denetle PARSER "$PARSE"
+denetle BSF "$BSF"
+denetle FILTER "$FILT"
+if [ "$EKSIK" -ne 0 ]; then exit 1; fi
+echo "OK | istenen bütün parçalar derlendi"
 
 cp "$KOK/kaynak/ffmpeg/COPYING.LGPLv2.1" "$CIKTI/lisanslar/FFmpeg-COPYING.LGPLv2.1.txt"
 cp "$KOK/kaynak/ffmpeg/LICENSE.md" "$CIKTI/lisanslar/FFmpeg-LICENSE.md"
