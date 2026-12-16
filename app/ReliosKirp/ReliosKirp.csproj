@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Relios Kırp: .NET Framework 4.8 (Windows 10 ve 11'in kendi parçası) üzerinde WPF.
+    Tek exe: motor (FFmpeg 9.0.3 + dav1d, ağsız ve yalnızca kırpmanın gerektirdiği parçalarla kendi derlememiz) ve lisansları içinde gömülü.
+    İnternete bağlanan hiçbir kodu yok.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <!-- Derleme adı ASCII (WPF kaynak adresleri için); kullanıcıya verilen dosyanın adı "Relios Kırp.exe" (CI kopyalar). -->
+    <AssemblyName>Relios Kirp</AssemblyName>
+    <RootNamespace>ReliosKirp</RootNamespace>
+    <StartupObject>ReliosKirp.Program</StartupObject>
+    <ApplicationIcon>Assets\relios-kirp.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>1.0.0</Version>
+    <FileVersion>1.0.0.0</FileVersion>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <InformationalVersion>1.0.0</InformationalVersion>
+    <!-- Exe yalnızca kaynağa bağlı olsun (denenen = verilen). -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>Relios Kırp</Product>
+    <Company>Relios</Company>
+    <Copyright>Relios</Copyright>
+    <Description>Relios Kırp</Description>
+    <Deterministic>true</Deterministic>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <SatelliteResourceLanguages>tr</SatelliteResourceLanguages>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);CS1591;CA1416;CS8618</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\relios-kirp.ico" />
+  </ItemGroup>
+
+  <!-- Motor ve lisanslar: CI'daki "motor" işinin çıktısı (motor/_cikti; SHA-256'ları derlemenin günlüğünde). -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\motor\_cikti\ffmpeg.exe" LogicalName="motor/ffmpeg.exe" />
+    <EmbeddedResource Include="..\..\motor\_cikti\ffprobe.exe" LogicalName="motor/ffprobe.exe" />
+    <EmbeddedResource Include="..\..\motor\_cikti\lisanslar\*" LogicalName="lisans/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

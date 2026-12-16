@@ -1,0 +1,357 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using ReliosKirp.Cekirdek;
+
+namespace ReliosKirp.Arayuz;
+
+/// <summary>Bir parçanın kayıt durumu (parça listesinde gösterilir).</summary>
+internal sealed class ParcaKaydi
+{
+    public string Metin { get; set; } = "";
+
+    public string Renk { get; set; } = "Yazi3";
+
+    public bool Suruyor { get; set; }
+
+    public double? Oran { get; set; }
+
+    public string? Yol { get; set; }
+
+    public string? Ayrinti { get; set; }
+
+    public bool Tamam { get; set; }
+}
+
+/// <summary>Kaydetme: her parça için plan → kesim → doğrulama; biri olmazsa ötekiler yine kaydedilir.</summary>
+internal sealed partial class AnaPencere
+{
+    private readonly Dictionary<KesimParcasi, ParcaKaydi> _kayitlar = new();
+    private bool _kaydediliyor;
+    private bool _kaydedildi;
+    private CancellationTokenSource? _kayitIptal;
+    private string? _sonKayit;
+
+    internal bool Kaydediliyor => _kaydediliyor;
+
+    internal IReadOnlyDictionary<KesimParcasi, ParcaKaydi> Kayitlar => _kayitlar;
+
+    internal string DurumMetni => _durumYazi.Text;
+
+    internal async Task<bool> KaydetAsync()
+    {
+        var v = _v;
+        if (v is null || _kaydediliyor)
+        {
+            return false;
+        }
+
+        var liste = Kaydedilecekler();
+        if (liste.Count == 0)
+        {
+            return false;
+        }
+
+        if (_oynatici.Oynuyor)
+        {
+            Duraklat();
+        }
+
+        var klasor = KayitKlasoru();
+        if (klasor is null || !Cikti.Yazilabilir(klasor))
+        {
+            if (Ortam.Denetimde)
+            {
+                Kutu.Goster(this, "Kayıt yerine yazılamıyor", klasor ?? "");
+                return false;
+            }
+
+            Kutu.Goster(this, "Kayıt yerine yazılamıyor", (string.IsNullOrEmpty(_ayarlar.KayitYeri) ? "Videonun bulunduğu klasöre" : "Seçili klasöre") +
+                                                          " kayıt izni yok. Parçaların kaydedileceği başka bir klasör seç.", uyari: true);
+            var secilen = KlasorSecici.Sec(this, "Parçaların kaydedileceği klasör", null);
+            if (secilen is null || !Cikti.Yazilabilir(secilen))
+            {
+                return false;
+            }
+
+            _ayarlar.KayitYeri = secilen;
+            _ayarlar.Kaydet();
+            klasor = secilen;
+        }
+
+        // Yalnızca seçim kaydediliyorsa o da listeye parça olarak girer (durumu görünsün).
+        if (_parcalar.Count == 0)
+        {
+            _parcalar.Add(liste[0]);
+            _giris = null;
+            _cikis = null;
+            ParcalariCizelgeye();
+        }
+
+        liste = _parcalar.ToList();
+        var cts = new CancellationTokenSource();
+        _kayitIptal = cts;
+        _kaydediliyor = true;
+        _kayitlar.Clear();
+        foreach (var p in liste)
+        {
+            _kayitlar[p] = new ParcaKaydi { Metin = "Sırada", Renk = "Yazi3" };
+        }
+
+        _durumYazi.Visibility = Visibility.Collapsed;
+        _klasorDugme.Visibility = Visibility.Collapsed;
+        Durumlar();
+        var tamam = 0;
+        var hata = 0;
+        var durdu = false;
+        long toplam = 0;
+        var saat = System.Diagnostics.Stopwatch.StartNew();
+        Gunluk.Yaz("Kayıt başladı: " + liste.Count.ToString(CultureInfo.InvariantCulture) + " parça → " + klasor);
+        try
+        {
+            for (var i = 0; i < liste.Count; i++)
+            {
+                var p = liste[i];
+                var k = _kayitlar[p];
+                if (cts.IsCancellationRequested)
+                {
+                    k.Metin = "Durduruldu";
+                    k.Renk = "Yazi3";
+                    continue;
+                }
+
+                try
+                {
+                    k.Metin = "Hazırlanıyor";
+                    k.Suruyor = true;
+                    k.Renk = "Yazi2";
+                    ParcaListesiniYaz();
+                    var plan = await Kesim.PlanlaAsync(v, p.Bas, p.Bit, cts.Token);
+                    var gerekli = Cikti.TahminiBoyut(v, plan);
+                    var bos = BosYer(klasor);
+                    if (bos is not null && bos.Value < gerekli + 64L * 1024 * 1024)
+                    {
+                        throw new VideoHatasi("Diskte yer yok: yaklaşık " + Sure.Boyut(gerekli) + " gerekiyor, " + Sure.Boyut(bos.Value) + " boş.");
+                    }
+
+                    var hedef = Cikti.Ad(v, klasor, i + 1, liste.Count);
+                    k.Metin = "Kesiliyor";
+                    k.Oran = 0;
+                    ParcaListesiniYaz();
+                    var ilerleme = new Progress<double>(o =>
+                    {
+                        if (_kaydediliyor && k.Suruyor && k.Oran is not null)
+                        {
+                            k.Oran = o;
+                            ParcaListesiniYaz();
+                        }
+                    });
+                    var sonuc = await Kesim.KesAsync(v, plan, hedef, ilerleme, cts.Token);
+                    k.Oran = null;
+                    k.Metin = "Doğrulanıyor";
+                    k.Yol = sonuc.Yol;
+                    ParcaListesiniYaz();
+                    var d = await Dogrulama.DogrulaAsync(v, plan, sonuc.Yol, cts.Token);
+                    foreach (var a in d.Ayrinti)
+                    {
+                        Gunluk.Yaz("  " + a);
+                    }
+
+                    k.Suruyor = false;
+                    if (d.Tamam)
+                    {
+                        tamam++;
+                        toplam += sonuc.Boyut;
+                        _sonKayit = sonuc.Yol;
+                        k.Tamam = true;
+                        k.Renk = "Iyi";
+                        k.Metin = "Kaydedildi ve doğrulandı · " + Sure.Boyut(sonuc.Boyut);
+                        k.Ayrinti = Path.GetFileName(sonuc.Yol) + "\n" + d.Ozet + (plan.SondaFazla > 0
+                            ? "\nSonda " + plan.SondaFazla.ToString(CultureInfo.InvariantCulture) + " kare fazla (kayıpsız kesimin gereği; boşluk olmasın diye)."
+                            : "") + (!v.TamBaslangic && plan.GercekBas != plan.BasDamga
+                            ? "\nBaşlangıç: işaretlenenin hemen önceki anahtar karesi (" + Sure.Yaz(v.Saniye(plan.GercekBas)) + ")."
+                            : "");
+                        Gunluk.Yaz("Parça " + (i + 1).ToString(CultureInfo.InvariantCulture) + " tamam: " + sonuc.Yol + " (" + d.Ozet + ")");
+                    }
+                    else
+                    {
+                        hata++;
+                        var sakla = Cikti.DogrulanamayaniSakla(sonuc.Yol);
+                        k.Yol = sakla;
+                        k.Renk = "Fark";
+                        k.Metin = "Doğrulanamadı";
+                        k.Ayrinti = d.Ozet + "\nDosya silinmedi: " + Path.GetFileName(sakla);
+                        Gunluk.Yaz("Parça " + (i + 1).ToString(CultureInfo.InvariantCulture) + " doğrulanamadı: " + d.Ozet);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    durdu = true;
+                    k.Suruyor = false;
+                    k.Oran = null;
+                    k.Metin = "Durduruldu";
+                    k.Renk = "Yazi3";
+                    k.Yol = null;
+                }
+                catch (Exception ex) when (ex is VideoHatasi or MotorHatasi or DogrulamaHatasi or IOException or UnauthorizedAccessException)
+                {
+                    hata++;
+                    k.Suruyor = false;
+                    k.Oran = null;
+                    k.Renk = "Fark";
+                    k.Metin = "Kaydedilemedi";
+                    k.Ayrinti = ex.Message;
+                    Gunluk.Yaz("Parça " + (i + 1).ToString(CultureInfo.InvariantCulture) + " kaydedilemedi: " + ex.Message);
+                }
+
+                ParcaListesiniYaz();
+            }
+        }
+        finally
+        {
+            _kaydediliyor = false;
+            _kayitIptal = null;
+        }
+
+        durdu |= cts.IsCancellationRequested;
+        _kaydedildi = hata == 0 && !durdu;
+        string metin;
+        string renk;
+        if (durdu)
+        {
+            metin = "Durduruldu." + (tamam > 0 ? " Biten " + tamam.ToString(CultureInfo.InvariantCulture) + " parça kaydedildi." : "");
+            renk = "Uyari";
+        }
+        else if (hata == 0)
+        {
+            metin = (tamam == 1 ? "Parça" : tamam.ToString(CultureInfo.InvariantCulture) + " parça") +
+                    " kaydedildi ve doğrulandı: görüntü ve ses aslıyla bayt bayt aynı. (" + Sure.Boyut(toplam) + ", " + Sure.Kisa(saat.Elapsed.TotalSeconds) + ")";
+            renk = "Iyi";
+        }
+        else
+        {
+            metin = (tamam > 0 ? tamam.ToString(CultureInfo.InvariantCulture) + " parça kaydedildi; " : "") + hata.ToString(CultureInfo.InvariantCulture) +
+                    " parça kaydedilemedi. Nedeni parçanın altında yazıyor.";
+            renk = "Fark";
+        }
+
+        _durumYazi.Text = metin;
+        _durumYazi.Foreground = Parca.F(renk);
+        _durumYazi.Visibility = Visibility.Visible;
+        _klasorDugme.Visibility = _sonKayit is not null && tamam > 0 ? Visibility.Visible : Visibility.Collapsed;
+        Gunluk.Yaz("Kayıt bitti: " + metin);
+        Durumlar();
+        return hata == 0 && !durdu;
+    }
+
+    private static long? BosYer(string klasor)
+    {
+        try
+        {
+            var kok = Path.GetPathRoot(Path.GetFullPath(klasor));
+            if (string.IsNullOrEmpty(kok) || kok!.StartsWith(@"\\", StringComparison.Ordinal))
+            {
+                return null; // ağ klasörü: ölçülemez
+            }
+
+            return new DriveInfo(kok).AvailableFreeSpace;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Parça satırının ikinci satırı: kayıt durumu (yoksa null: süre yazılır).</summary>
+    private UIElement? ParcaDurumu(int sira)
+    {
+        if (sira >= _parcalar.Count || !_kayitlar.TryGetValue(_parcalar[sira], out var k))
+        {
+            return null;
+        }
+
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
+        if (k.Suruyor)
+        {
+            var d = Parca.Donen(12, "Vurgu");
+            d.Margin = new Thickness(0, 0, 6, 0);
+            sp.Children.Add(d);
+        }
+        else if (k.Tamam)
+        {
+            var s = Parca.Simge(Parca.STamam, 12, "Iyi");
+            s.Margin = new Thickness(0, 0, 6, 0);
+            sp.Children.Add(s);
+        }
+        else if (k.Renk == "Fark")
+        {
+            var s = Parca.Simge(Parca.SUyari, 12, "Fark");
+            s.Margin = new Thickness(0, 0, 6, 0);
+            sp.Children.Add(s);
+        }
+
+        var metin = k.Metin + (k.Oran is double o ? " %" + ((int)Math.Round(o * 100)).ToString(CultureInfo.InvariantCulture) : "");
+        sp.Children.Add(Parca.Yazi(metin, 12.5, k.Renk));
+        if (k.Ayrinti is not null)
+        {
+            sp.ToolTip = k.Ayrinti;
+        }
+
+        if (!k.Suruyor && k.Yol is not null && File.Exists(k.Yol))
+        {
+            var yol = k.Yol;
+            var g = Parca.Dugme("Göster", "Sade", (_, _) => KlasordeGoster(yol));
+            g.Height = 22;
+            g.Padding = new Thickness(6, 0, 6, 0);
+            g.FontSize = 12;
+            g.Margin = new Thickness(6, -2, 0, 0);
+            g.ToolTip = "Dosyayı Gezgin'de göster";
+            sp.Children.Add(g);
+        }
+
+        var y = new StackPanel();
+        y.Children.Add(sp);
+        if (k.Oran is double oran)
+        {
+            var cubuk = new Grid { Height = 4, Margin = new Thickness(0, 6, 6, 2) };
+            cubuk.Children.Add(new Border { Background = Parca.F("Cip"), CornerRadius = new CornerRadius(2) });
+            cubuk.Children.Add(new Border
+            {
+                Background = Parca.F("Vurgu"),
+                CornerRadius = new CornerRadius(2),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Width = 0,
+                Tag = oran,
+            });
+            cubuk.SizeChanged += (_, _) => ((Border)cubuk.Children[1]).Width = Math.Max(4, cubuk.ActualWidth * oran);
+            y.Children.Add(cubuk);
+        }
+        else if (k.Renk == "Fark" && k.Ayrinti is not null)
+        {
+            var a = Parca.Yazi(k.Ayrinti, 12, "Yazi3", sar: true);
+            a.Margin = new Thickness(0, 3, 6, 0);
+            y.Children.Add(a);
+        }
+
+        return y;
+    }
+
+    private static void KlasordeGoster(string? yol)
+    {
+        if (yol is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var gezgin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+            var arg = File.Exists(yol) ? "/select,\"" + yol + "\"" : "\"" + (Path.GetDirectoryName(yol) ?? yol) + "\"";
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(gezgin, arg) { UseShellExecute = false })?.Dispose();
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            Gunluk.Hata("Klasörde göster", ex);
+        }
+    }
+}

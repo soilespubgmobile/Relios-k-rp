@@ -1,0 +1,344 @@
+using System.Security.Cryptography;
+using ReliosKirp.Cekirdek;
+
+namespace ReliosKirp.Kontrol;
+
+/// <summary>Motor ve kesim denetimleri (pencere gerektirmez).</summary>
+internal static class KesimDenetimleri
+{
+    // ------------------------------------------------------------------ motor
+
+    public static void Motor_(Rapor r)
+    {
+        var asm = typeof(Motor).Assembly;
+        Motor.Hazirla();
+        r.Dogru(Motor.Hazir && File.Exists(Motor.Ffmpeg) && File.Exists(Motor.Ffprobe), "motor açıldı: " + Motor.Klasor);
+        foreach (var (kaynak, yol) in new[] { ("motor/ffmpeg.exe", Motor.Ffmpeg), ("motor/ffprobe.exe", Motor.Ffprobe) })
+        {
+            r.Esit(Ozet(File.ReadAllBytes(yol)), KaynakOzeti(asm, kaynak), Path.GetFileName(yol) + " programın içindekiyle bayt bayt aynı");
+            try
+            {
+                using (new FileStream(yol, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+                {
+                }
+
+                r.Hata(Path.GetFileName(yol) + " program açıkken değiştirilebiliyor");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                r.Dogru(true, Path.GetFileName(yol) + " program açıkken değiştirilemiyor (kilitli)");
+            }
+        }
+
+        // Bozulan motor dosyası bir sonraki açılışta onarılır.
+        var ffmpeg = Motor.Ffmpeg;
+        Motor.Sifirla();
+        File.WriteAllBytes(ffmpeg, new byte[] { 1, 2, 3 });
+        Motor.Hazirla();
+        r.Dogru(Ozet(File.ReadAllBytes(Motor.Ffmpeg)) == KaynakOzeti(asm, "motor/ffmpeg.exe"), "bozulan motor dosyası yeniden açılışta onarılıyor");
+        var lisans = Path.Combine(Motor.Klasor!, "lisanslar");
+        r.Dogru(Directory.Exists(lisans) && Directory.GetFiles(lisans).Length >= 3, "lisanslar motorun yanında (" +
+                                                                                    (Directory.Exists(lisans) ? Directory.GetFiles(lisans).Length : 0).ToString(CultureInfo.InvariantCulture) + " dosya)");
+
+        var surum = Calistir(Motor.Ffmpeg, "-hide_banner", "-version");
+        r.Dogru(surum.Contains("9.0.3") && surum.Contains("relios-kirp"), "motor sürümü FFmpeg 9.0.3 (kendi derlememiz): " + surum.Split('\n')[0].Trim());
+        var yapi = Calistir(Motor.Ffmpeg, "-hide_banner", "-buildconf");
+        r.Dogru(yapi.Contains("--disable-network") && yapi.Contains("--disable-autodetect"), "motor ağsız derlenmiş (--disable-network, --disable-autodetect)");
+        r.Dogru(!yapi.Contains("--enable-gpl") && !yapi.Contains("--enable-nonfree"), "motor LGPL (GPL / nonfree parça yok)");
+        var protokol = Calistir(Motor.Ffmpeg, "-hide_banner", "-protocols");
+        var (girdi, cikti) = Protokoller(protokol);
+        r.Dogru(girdi.SetEquals(new[] { "file", "pipe" }) && cikti.SetEquals(new[] { "file", "pipe" }),
+            "motorda yalnızca dosya ve boru protokolü var (girdi: " + string.Join(",", girdi) + "; çıktı: " + string.Join(",", cikti) + ")");
+        var probeProtokol = Protokoller(Calistir(Motor.Ffprobe, "-hide_banner", "-protocols"));
+        r.Dogru(probeProtokol.Girdi.SetEquals(new[] { "file", "pipe" }), "okuyucuda da yalnızca dosya ve boru protokolü var");
+
+        var kod = Calistir(Motor.Ffmpeg, "-hide_banner", "-decoders");
+        foreach (var d in new[] { "h264", "hevc", "libdav1d", "vp9", "vp8", "prores", "mpeg2video", "mpeg4", "mjpeg", "dnxhd", "aac", "opus", "mp3float", "ac3", "eac3", "flac", "vorbis", "alac", "pcm_s16le", "pcm_s24le" })
+        {
+            r.Dogru(Satirda(kod, d), "çözücü var: " + d);
+        }
+
+        var yazici = Calistir(Motor.Ffmpeg, "-hide_banner", "-muxers");
+        foreach (var m in new[] { "mov", "mp4", "matroska", "webm", "mpegts", "avi", "rawvideo", "s16le", "framemd5", "null" })
+        {
+            r.Dogru(Satirda(yazici, m), "yazıcı var: " + m);
+        }
+
+        var suzgec = Calistir(Motor.Ffmpeg, "-hide_banner", "-filters");
+        foreach (var f in new[] { "scale", "fps", "format", "aresample", "transpose", "hflip", "vflip" })
+        {
+            r.Dogru(Satirda(suzgec, f), "süzgeç var: " + f);
+        }
+
+        // Ağ adresi verilse de motor açamaz.
+        var ag = Calistir(Motor.Ffprobe, "-v", "error", "-i", "http://127.0.0.1:9/x.mp4"); // ag-denetimi: motor bu adresi acamamali
+        r.Dogru(ag.IndexOf("Protocol not found", StringComparison.OrdinalIgnoreCase) >= 0 || ag.IndexOf("No such file", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                ag.IndexOf("Invalid argument", StringComparison.OrdinalIgnoreCase) >= 0,
+            "ağ adresi açılamıyor: " + ag.Trim().Replace("\r", " ").Replace("\n", " "));
+    }
+
+    private static (HashSet<string> Girdi, HashSet<string> Cikti) Protokoller(string metin)
+    {
+        var g = new HashSet<string>();
+        var c = new HashSet<string>();
+        HashSet<string>? su = null;
+        foreach (var ham in metin.Split('\n'))
+        {
+            var s = ham.Trim();
+            if (s.StartsWith("Input", StringComparison.OrdinalIgnoreCase))
+            {
+                su = g;
+            }
+            else if (s.StartsWith("Output", StringComparison.OrdinalIgnoreCase))
+            {
+                su = c;
+            }
+            else if (s.Length > 0 && su is not null && !s.StartsWith("Supported", StringComparison.OrdinalIgnoreCase))
+            {
+                su.Add(s);
+            }
+        }
+
+        return (g, c);
+    }
+
+    private static bool Satirda(string liste, string ad) =>
+        liste.Split('\n').Any(s =>
+        {
+            var p = s.Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            return p.Length >= 2 && (p[1] == ad || p[1].Split(',').Contains(ad));
+        });
+
+    private static string Calistir(string exe, params string[] arg)
+    {
+        var r = Surec.CalistirAsync(exe, arg, CancellationToken.None).GetAwaiter().GetResult();
+        return r.Cikti + "\n" + r.Hata;
+    }
+
+    private static string KaynakOzeti(System.Reflection.Assembly asm, string ad)
+    {
+        using var s = asm.GetManifestResourceStream(ad)!;
+        using var ms = new MemoryStream();
+        s.CopyTo(ms);
+        return Ozet(ms.ToArray());
+    }
+
+    private static string Ozet(byte[] b)
+    {
+        using var sha = SHA256.Create();
+        return string.Concat(sha.ComputeHash(b).Select(x => x.ToString("x2", CultureInfo.InvariantCulture)));
+    }
+
+    // ------------------------------------------------------------------ kesim
+
+    /// <summary>
+    /// Her deneme videosunda: baştan, ortadan, sondan ve rastgele parçalar kesilir; program kendi doğrulamasını yapar, ayrıca
+    /// çıktının çözülen kareleri aslının çözülen kareleriyle (MD5) bağımsız olarak karşılaştırılır.
+    /// </summary>
+    public static async Task KesimAsync(Rapor r, string videolar, bool yerel = false)
+    {
+        if (!yerel)
+        {
+            Motor.Hazirla();
+        }
+
+        var cikis = Path.Combine(Klasorler.Kok, "çıktı ğüşıöç");
+        Directory.CreateDirectory(cikis);
+        var dosyalar = Directory.GetFiles(videolar).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        r.Dogru(dosyalar.Count >= 15, "deneme videoları: " + dosyalar.Count.ToString(CultureInfo.InvariantCulture));
+        var rnd = new Random(11);
+        foreach (var yol in dosyalar)
+        {
+            var ad = Path.GetFileName(yol);
+            Video v;
+            try
+            {
+                v = await Inceleme.AcAsync(yol, CancellationToken.None);
+            }
+            catch (VideoHatasi ex)
+            {
+                var beklenen = ad.StartsWith("r_", StringComparison.Ordinal) || ad.StartsWith("p_", StringComparison.Ordinal);
+                r.Dogru(beklenen && TurkceVeTemiz(ex.Message), ad + ": açılamadı (beklenen: " + beklenen + "): " + ex.Message);
+                continue;
+            }
+
+            if (ad.StartsWith("r_", StringComparison.Ordinal) || ad.StartsWith("p_", StringComparison.Ordinal))
+            {
+                r.Hata(ad + ": açılmamalıydı");
+                continue;
+            }
+
+            var hepsi = await Inceleme.PaketOkuAsync(yol, "V:0", null, false, CancellationToken.None);
+            var kareler = hepsi.Select(p => p.Pts).Distinct().OrderBy(x => x).ToList();
+            var n = kareler.Count;
+            var durumlar = new List<(int Bas, int Son)> { (0, Math.Min(n - 1, 40)), (n / 3, n / 2), (Math.Max(0, n - 50), n - 1), (n / 4, n - 1) };
+            for (var i = 0; i < 3; i++)
+            {
+                var x = rnd.Next(0, Math.Max(1, n - 10));
+                durumlar.Add((x, rnd.Next(x + 1, Math.Min(n, x + 300))));
+            }
+
+            var kaynakOzetleri = await KareOzetleriAsync(yol);
+            r.Dogru(kaynakOzetleri.Count == n, ad + ": kare sayısı (paket " + n.ToString(CultureInfo.InvariantCulture) + ", çözülen " +
+                                               kaynakOzetleri.Count.ToString(CultureInfo.InvariantCulture) + ")");
+            foreach (var (si, ei) in durumlar)
+            {
+                var bas = kareler[si];
+                var bit = ei + 1 < n ? kareler[ei + 1] : v.SonDamga;
+                var saat = System.Diagnostics.Stopwatch.StartNew();
+                try
+                {
+                    var plan = await Kesim.PlanlaAsync(v, bas, bit, CancellationToken.None);
+                    var hedef = Cikti.BosAd(cikis, Path.GetFileNameWithoutExtension(yol) + "_" + si.ToString(CultureInfo.InvariantCulture) + "-" +
+                                                   ei.ToString(CultureInfo.InvariantCulture), Cikti.Bicim(v).Uzanti);
+                    var sonuc = await Kesim.KesAsync(v, plan, hedef, null, CancellationToken.None);
+                    var d = await Dogrulama.DogrulaAsync(v, plan, sonuc.Yol, CancellationToken.None);
+                    var cozulen = await KareOzetleriAsync(sonuc.Yol);
+                    var (ok, msg) = Bagimsiz(kaynakOzetleri, cozulen, si, ei, v.TamBaslangic);
+                    var parca = Directory.GetFiles(cikis, "*.part*");
+                    r.Dogru(d.Tamam && ok && parca.Length == 0,
+                        ad + " kare " + si.ToString(CultureInfo.InvariantCulture) + "-" + ei.ToString(CultureInfo.InvariantCulture) + " (" +
+                        saat.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture) + " ms, sonda fazla " + plan.SondaFazla.ToString(CultureInfo.InvariantCulture) +
+                        "): " + d.Ozet + " | bağımsız: " + msg + (parca.Length > 0 ? " | yarım dosya kaldı" : ""));
+                }
+                catch (Exception ex) when (ex is VideoHatasi or MotorHatasi or DogrulamaHatasi or IOException)
+                {
+                    r.Hata(ad + " kare " + si.ToString(CultureInfo.InvariantCulture) + "-" + ei.ToString(CultureInfo.InvariantCulture) + ": " + ex.GetType().Name + ": " + ex.Message);
+                }
+            }
+        }
+
+        await OzelDurumlarAsync(r, videolar, cikis);
+    }
+
+    private static bool TurkceVeTemiz(string m) =>
+        m.Length > 10 && m.IndexOf("0x", StringComparison.OrdinalIgnoreCase) < 0 && m.IndexOf("Exception", StringComparison.Ordinal) < 0 &&
+        m.IndexOf("ffmpeg", StringComparison.OrdinalIgnoreCase) < 0 && m.IndexOf("ffprobe", StringComparison.OrdinalIgnoreCase) < 0;
+
+    private static async Task OzelDurumlarAsync(Rapor r, string videolar, string cikis)
+    {
+        // Türkçe karakterli, boşluklu yol.
+        var kaynak = Path.Combine(videolar, "a_h264_bf3.mov");
+        if (!File.Exists(kaynak))
+        {
+            r.Hata("a_h264_bf3.mov yok");
+            return;
+        }
+
+        var tr = Path.Combine(Klasorler.Kok, "Kaynak klasör ğüşıöç ĞÜŞİÖÇ");
+        Directory.CreateDirectory(tr);
+        var trVideo = Path.Combine(tr, "Çekim — 1 (son) ş.mov");
+        File.Copy(kaynak, trVideo, true);
+        var v = await Inceleme.AcAsync(trVideo, CancellationToken.None);
+        var p = await Kesim.PlanlaAsync(v, v.Damga(2.0), v.Damga(4.0), CancellationToken.None);
+        var s1 = await Kesim.KesAsync(v, p, Cikti.Ad(v, tr, 1, 1), null, CancellationToken.None);
+        var d1 = await Dogrulama.DogrulaAsync(v, p, s1.Yol, CancellationToken.None);
+        r.Dogru(d1.Tamam && Path.GetFileName(s1.Yol) == "Çekim — 1 (son) ş_kırp.mov", "Türkçe karakterli, boşluklu yol: " + Path.GetFileName(s1.Yol) + " · " + d1.Ozet);
+        var s2 = await Kesim.KesAsync(v, p, Cikti.Ad(v, tr, 1, 1), null, CancellationToken.None);
+        r.Dogru(Path.GetFileName(s2.Yol) == "Çekim — 1 (son) ş_kırp_2.mov" && new FileInfo(s1.Yol).Length == s2.Boyut,
+            "aynı ad var: üzerine yazılmadı, ikinci dosya _2 (" + Path.GetFileName(s2.Yol) + ")");
+
+        // İptal: yarım dosya kalmaz.
+        using (var cts = new CancellationTokenSource())
+        {
+            var uzun = await Inceleme.AcAsync(Path.Combine(videolar, "o_1080p60.mov"), CancellationToken.None);
+            var pu = await Kesim.PlanlaAsync(uzun, uzun.IlkDamga, uzun.SonDamga, CancellationToken.None);
+            var ilerleme = new Progress<double>(_ => cts.Cancel());
+            try
+            {
+                cts.CancelAfter(150);
+                await Kesim.KesAsync(uzun, pu, Cikti.Ad(uzun, cikis, 1, 1), ilerleme, cts.Token);
+                r.Dogru(true, "iptal: kesim iptalden önce bitti (dosya tam)");
+            }
+            catch (OperationCanceledException)
+            {
+                r.Dogru(true, "iptal edildi");
+            }
+
+            await Task.Delay(300);
+            r.Dogru(Directory.GetFiles(cikis, "*.part*").Length == 0, "iptalden sonra yarım dosya kalmadı");
+        }
+
+        // Yalnızca ses ve bozuk dosya: anlaşılır Türkçe ileti.
+        foreach (var (dosya, beklenen) in new[] { ("p_yalniz_ses.m4a", "görüntü"), ("r_bozuk.mp4", "okunamadı") })
+        {
+            try
+            {
+                await Inceleme.AcAsync(Path.Combine(videolar, dosya), CancellationToken.None);
+                r.Hata(dosya + " açılmamalıydı");
+            }
+            catch (VideoHatasi ex)
+            {
+                r.Dogru(ex.Message.IndexOf(beklenen, StringComparison.OrdinalIgnoreCase) >= 0 && TurkceVeTemiz(ex.Message), dosya + ": " + ex.Message);
+            }
+        }
+
+        // Var olmayan dosya.
+        try
+        {
+            await Inceleme.AcAsync(Path.Combine(videolar, "yok.mp4"), CancellationToken.None);
+            r.Hata("olmayan dosya açılmamalıydı");
+        }
+        catch (Exception ex) when (ex is VideoHatasi or FileNotFoundException or IOException)
+        {
+            r.Dogru(TurkceVeTemiz(ex.Message), "olmayan dosya: " + ex.Message);
+        }
+    }
+
+    private static async Task<List<string>> KareOzetleriAsync(string yol)
+    {
+        var sonuc = await Surec.CalistirAsync(Motor.Ffmpeg, new[] { "-hide_banner", "-nostdin", "-loglevel", "error", "-i", yol, "-map", "0:V:0", "-f", "framemd5", "-" },
+            CancellationToken.None).ConfigureAwait(false);
+        var l = new List<string>();
+        foreach (var s in sonuc.Cikti.Split('\n'))
+        {
+            var t = s.Trim();
+            if (t.Length > 0 && t[0] != '#')
+            {
+                l.Add(t.Split(',').Last().Trim());
+            }
+        }
+
+        return l;
+    }
+
+    /// <summary>Çıktının çözülen kareleri aslının ardışık çözülen kareleri mi; başı ve sonu doğru mu.</summary>
+    internal static (bool Ok, string Mesaj) Bagimsiz(List<string> kaynak, List<string> cikti, int si, int ei, bool tamBaslangic)
+    {
+        if (cikti.Count == 0)
+        {
+            return (false, "çıktıda kare yok");
+        }
+
+        for (var j = 0; j + cikti.Count <= kaynak.Count; j++)
+        {
+            if (kaynak[j] != cikti[0])
+            {
+                continue;
+            }
+
+            var esit = true;
+            for (var i = 0; i < cikti.Count; i++)
+            {
+                if (kaynak[j + i] != cikti[i])
+                {
+                    esit = false;
+                    break;
+                }
+            }
+
+            if (!esit)
+            {
+                continue;
+            }
+
+            var son = j + cikti.Count - 1;
+            var basOk = tamBaslangic ? j == si : j <= si;
+            var sonOk = son >= ei && son <= ei + 6;
+            return (basOk && sonOk, "kare " + j.ToString(CultureInfo.InvariantCulture) + ".." + son.ToString(CultureInfo.InvariantCulture) +
+                                    " (istenen " + si.ToString(CultureInfo.InvariantCulture) + ".." + ei.ToString(CultureInfo.InvariantCulture) + ")");
+        }
+
+        return (false, "çıktının kareleri aslında ardışık bulunamadı");
+    }
+}

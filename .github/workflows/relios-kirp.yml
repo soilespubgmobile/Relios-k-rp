@@ -1,0 +1,262 @@
+name: Relios Kırp
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [surum-1.0.0, main]
+    paths:
+      - 'app/**'
+      - 'motor/**'
+      - 'deneme/**'
+      - '.github/workflows/relios-kirp.yml'
+      - '.github/scripts/**'
+
+permissions:
+  contents: read
+
+jobs:
+  # Hızlı derleme denetimi: motor beklenmeden (yer tutucu motorla) derlenir, motor gerektirmeyen birim denetimleri çalışır.
+  derleme:
+    name: Derleme ve birim denetimi (hızlı)
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Kaynakta ağ kodu taraması (programın internete bağlanan kodu olmamalı)
+        run: ./.github/scripts/kaynak.ps1
+
+      - name: .NET SDK (yalnızca derlemek için; program Windows'un kendi .NET Framework 4.8'iyle çalışır)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.x'
+          dotnet-quality: 'ga'
+
+      - name: Yer tutucu motor (yalnızca bu hızlı derleme için)
+        run: |
+          New-Item -ItemType Directory -Force motor/_cikti/lisanslar | Out-Null
+          Set-Content motor/_cikti/ffmpeg.exe 'yer tutucu'
+          Set-Content motor/_cikti/ffprobe.exe 'yer tutucu'
+          Set-Content motor/_cikti/lisanslar/OKU.txt 'yer tutucu'
+
+      - name: Derle
+        id: derle
+        run: dotnet build app/ReliosKirp/ReliosKirp.csproj -c Release -o out -nologo
+
+      - name: Birim denetimi
+        run: |
+          . ./.github/scripts/calistir.ps1
+          $r = Join-Path $PWD 'birim.txt'
+          $kod = Calistir @('--birim-kontrol', $r) $r 5
+          if ($kod -ne 0) { "HATA: birim denetiminde hata (kod $kod)"; exit 1 }
+
+      - name: Birim denetimi (Türkçe dil ayarıyla)
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        shell: powershell
+        run: |
+          Set-Culture tr-TR
+          . ./.github/scripts/calistir.ps1
+          $r = Join-Path $PWD 'birim-tr.txt'
+          $kod = Calistir @('--birim-kontrol', $r) $r 5
+          Set-Culture en-US
+          if ($kod -ne 0) { "HATA: Turkce dil ayariyla birim denetiminde hata (kod $kod)"; exit 1 }
+
+  # Motor: FFmpeg 9.0.3 + dav1d 1.5.5, resmî kaynaktan (commit denetlenir), ağsız, Windows 64 bit. Önbellekte durur.
+  motor:
+    name: Motor (FFmpeg 9.0.3 + dav1d, ağsız) ve deneme videoları
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Motor önbellekte mi
+        id: onbellek
+        uses: actions/cache/restore@v5
+        with:
+          path: motor/_cikti
+          key: relios-kirp-motor-${{ hashFiles('motor/derle.sh', 'motor/SURUMLER') }}
+
+      - name: Derleme araçları
+        if: steps.onbellek.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 meson ninja-build nasm pkg-config
+
+      - name: Motoru derle
+        if: steps.onbellek.outputs.cache-hit != 'true'
+        run: bash motor/derle.sh
+
+      - name: Motoru önbelleğe koy
+        if: steps.onbellek.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: motor/_cikti
+          key: relios-kirp-motor-${{ hashFiles('motor/derle.sh', 'motor/SURUMLER') }}
+
+      - name: Motor dosyaları
+        run: |
+          ls -la motor/_cikti motor/_cikti/lisanslar
+          cat motor/_cikti/ozet.txt
+          sha256sum motor/_cikti/ffmpeg.exe motor/_cikti/ffprobe.exe
+
+      - name: Deneme videoları (Ubuntu'nun FFmpeg'iyle; yalnızca deneme girdisi)
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q ffmpeg
+          ffmpeg -hide_banner -version | head -1
+          bash deneme/uret.sh deneme/v
+          ls -la deneme/v
+
+      - name: Motoru yükle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: motor
+          path: motor/_cikti
+          retention-days: 7
+
+      - name: Deneme videolarını yükle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deneme-videolari
+          path: |
+            deneme/v/*.mov
+            deneme/v/*.mp4
+            deneme/v/*.mkv
+            deneme/v/*.webm
+            deneme/v/*.ts
+            deneme/v/*.m4a
+          retention-days: 7
+
+  dene:
+    name: ${{ matrix.ad }}
+    needs: motor
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            ad: Windows 11 benzeri (windows-2025)
+            kisa: win11
+          - os: windows-2022
+            ad: Windows 10 benzeri (windows-2022)
+            kisa: win10
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Motoru al
+        uses: actions/download-artifact@v8
+        with:
+          name: motor
+          path: motor/_cikti
+
+      - name: Deneme videolarını al
+        uses: actions/download-artifact@v8
+        with:
+          name: deneme-videolari
+          path: deneme/v
+
+      - name: .NET SDK (yalnızca derlemek için)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.x'
+          dotnet-quality: 'ga'
+
+      - name: Derle
+        id: derle
+        run: dotnet build app/ReliosKirp/ReliosKirp.csproj -c Release -o out -nologo
+
+      - name: Çıktı kontrolü (tek exe, sürüm bilgisi)
+        run: |
+          Get-ChildItem out | ForEach-Object { "{0,-32} {1,12:N0} bayt" -f $_.Name, $_.Length }
+          $diger = @(Get-ChildItem out | Where-Object { $_.Name -ne 'Relios Kirp.exe' })
+          if ($diger.Count -gt 0) { "HATA: exe dışında dosya var: $($diger.Name -join ', ')"; exit 1 }
+          $v = (Get-Item 'out/Relios Kirp.exe').VersionInfo
+          "exe: $($v.ProductName) / $($v.CompanyName) / $($v.FileVersion)"
+          if ($v.ProductName -ne 'Relios Kırp' -or $v.CompanyName -ne 'Relios') { 'HATA: exe sürüm bilgisi eksik'; exit 1 }
+          "SHA-256: $((Get-FileHash 'out/Relios Kirp.exe' -Algorithm SHA256).Hash.ToLowerInvariant())"
+
+      - name: Exe günlüğe (kullanıcıya verilecek kopya için)
+        if: ${{ matrix.kisa == 'win10' }}
+        shell: powershell
+        run: |
+          $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path 'out/Relios Kirp.exe')))
+          "EXE-BASLA Relios-Kirp.exe $($b64.Length) $((Get-FileHash 'out/Relios Kirp.exe' -Algorithm SHA256).Hash.ToLowerInvariant())"
+          for ($i = 0; $i -lt $b64.Length; $i += 3000) { 'E|' + $b64.Substring($i, [Math]::Min(3000, $b64.Length - $i)) }
+          'EXE-BITTI'
+
+      - name: Birim denetimi
+        run: |
+          . ./.github/scripts/calistir.ps1
+          $r = Join-Path $PWD 'birim.txt'
+          $kod = Calistir @('--birim-kontrol', $r) $r 5
+          if ($kod -ne 0) { "HATA: birim denetiminde hata (kod $kod)"; exit 1 }
+
+      - name: Motor denetimi (doğrulama, onarma, ağsız derleme)
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: |
+          . ./.github/scripts/calistir.ps1
+          $r = Join-Path $PWD 'motor.txt'
+          $kod = Calistir @('--motor-kontrol', $r) $r 5
+          if ($kod -ne 0) { "HATA: motor denetiminde hata (kod $kod)"; exit 1 }
+
+      - name: Kesim denetimi (her deneme videosunda gerçek kesim + doğrulama + bağımsız kare karşılaştırması)
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: |
+          . ./.github/scripts/calistir.ps1
+          $r = Join-Path $PWD 'kesim.txt'
+          $kod = Calistir @('--kesim-kontrol', $r, '--videolar', (Join-Path $PWD 'deneme/v')) $r 30
+          if ($kod -ne 0) { "HATA: kesim denetiminde hata (kod $kod)"; exit 1 }
+
+      - name: Pencere denetimi (uçtan uca, ekran görüntüleri)
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: |
+          . ./.github/scripts/calistir.ps1
+          $r = Join-Path $PWD 'pencere.txt'
+          $kod = Calistir @('--pencere-kontrol', $r, '--ekran', (Join-Path $PWD 'ekran'), '--videolar', (Join-Path $PWD 'deneme/v')) $r 15
+          Get-ChildItem ekran -ErrorAction SilentlyContinue | ForEach-Object { "{0,-40} {1,10:N0} bayt" -f $_.Name, $_.Length }
+          if ($kod -ne 0) { "HATA: pencere denetiminde hata (kod $kod)"; exit 1 }
+
+      - name: Ekran görüntüleri günlüğe (inceleme için)
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' && matrix.kisa == 'win11' }}
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $kodlayici = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+          foreach ($f in (Get-ChildItem ekran -Filter *.png -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            $img = [System.Drawing.Image]::FromFile($f.FullName)
+            $prm = New-Object System.Drawing.Imaging.EncoderParameters 1
+            $prm.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 88L
+            $ms = New-Object IO.MemoryStream
+            $img.Save($ms, $kodlayici, $prm)
+            $img.Dispose()
+            $b64 = [Convert]::ToBase64String($ms.ToArray())
+            "RESIM-BASLA $($f.BaseName).jpg $($b64.Length)"
+            for ($i = 0; $i -lt $b64.Length; $i += 3000) { 'R|' + $b64.Substring($i, [Math]::Min(3000, $b64.Length - $i)) }
+            "RESIM-BITTI $($f.BaseName).jpg"
+          }
+
+      - name: Exe'yi yükle (adı "Relios Kırp.exe")
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' && matrix.kisa == 'win10' }}
+        run: |
+          New-Item -ItemType Directory -Force teslim | Out-Null
+          Copy-Item 'out/Relios Kirp.exe' "teslim/Relios K$([char]0x0131)rp.exe"
+          Get-ChildItem teslim
+
+      - name: Exe (artifact)
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' && matrix.kisa == 'win10' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: relios-kirp-exe
+          path: teslim
+          retention-days: 30

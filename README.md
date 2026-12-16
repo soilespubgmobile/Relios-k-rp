@@ -1,0 +1,34 @@
+# Relios Kırp
+
+Videodan istediğin parçaları **kayıpsız** kesip ayrı dosyalar olarak kaydeden, tamamen çevrimdışı Windows programı.
+
+- Görüntü ve ses **yeniden kodlanmaz**: kaydedilen parçalar aslıyla bayt bayt aynıdır, kalite kaybı olmaz, saniyeler sürer.
+- Her parça kaydedildikten sonra **doğrulanır**: görüntü ve ses paketleri aslıyla karşılaştırılır, ilk ve son kare denetlenir.
+- MOV / MP4'te parça tam işaretlenen karede başlar. MKV, WebM, TS ve AVI'de, işaretlenenin hemen önceki anahtar karesinden başlar
+  (bu biçimlerde kayıpsız kesimin gereği).
+- Bütün ses izleri, altyazılar ve bölüm işaretleri olduğu gibi kalır; çıktı kaynakla aynı biçimdedir.
+- Önizleme sesli oynatılır; kare kare ilerlenir (← →), anahtar kareler arasında gezilir (Shift + ← →).
+
+## Kullanım
+
+1. Videoyu pencereye sürükle (ya da "Video aç", Ctrl + O).
+2. Başlangıç karesine git, **Başlangıç** (I); bitiş karesine git, **Bitiş** (O). Bitiş karesi parçaya dahildir.
+3. **Parça ekle** (Enter). İstediğin kadar parça ekleyebilirsin; her biri ayrı dosya olur.
+4. **Kaydet** (Ctrl + S). Parçalar varsayılan olarak videonun yanına `ad_kırp1.mov`, `ad_kırp2.mov` … adıyla kaydedilir;
+   var olan dosyanın üzerine yazılmaz.
+
+## Teknik
+
+- C# WPF, .NET Framework 4.8 (Windows 10 ve 11'in kendi parçası), tek exe, kurulum gerektirmez, yönetici izni istemez.
+- Motor: FFmpeg 9.0.3 + dav1d 1.5.5, resmî kaynaktan, commit'i denetlenerek, **ağ desteği olmadan** (yalnızca dosya ve boru
+  protokolü) derlenir ve exe'nin içinde gömülüdür. İlk açılışta kullanıcının klasörüne (`%LOCALAPPDATA%\Relios Kırp`) açılır,
+  her açılışta SHA-256 ile doğrulanır; program açıkken kilitlidir.
+- Programın internete bağlanan hiçbir kodu yoktur (GitHub denetimleri kaynağı ve derlenmiş exe'yi tarar).
+- Lisanslar: FFmpeg LGPL 2.1+, dav1d BSD 2-Clause (motorun yanındaki `lisanslar` klasöründe).
+
+## Denetimler (GitHub Actions)
+
+`relios-kirp.yml`: hızlı derleme + birim; motorun derlenmesi (önbellekli); Windows 11 ve Windows 10 benzeri makinelerde birim,
+motor, kesim (17 deneme videosu: H.264 B-kareli, HEVC açık GOP, AV1, VP9, ProRes, MPEG-TS, MKV + Opus, değişken kare hızı,
+çok ses izi, döndürülmüş video … her birinde baştan, ortadan, sondan ve rastgele parçalar; programın kendi doğrulaması ve
+ayrıca çözülen karelerin bağımsız karşılaştırması) ve gerçek pencereyle uçtan uca denetim (ekran görüntüleriyle).

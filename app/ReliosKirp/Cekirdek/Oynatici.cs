@@ -1,0 +1,311 @@
+namespace ReliosKirp.Cekirdek;
+
+/// <summary>
+/// Önizleme oynatıcısı: motor görüntüyü (önizleme boyutunda) ve sesi ayrı ayrı çözer; ses saat olur, görüntü ona göre gösterilir.
+/// Duraklatınca motor kapatılır; yeniden oynatınca kaldığı yerden başlatılır. Kırpılan dosyaya etkisi yoktur.
+/// </summary>
+internal sealed class Oynatici : IDisposable
+{
+    private const int KuyrukBoyu = 6;
+    private readonly object _kilit = new();
+    private readonly Queue<Kare> _kuyruk = new();
+    private readonly SemaphoreSlim _bos = new(KuyrukBoyu, KuyrukBoyu);
+    private CancellationTokenSource? _cts;
+    private SesCikisi? _ses;
+    private System.Diagnostics.Stopwatch? _saat;
+    private double _bas;
+    private bool _goruntuHazir;
+    private bool _sesHazir;
+    private bool _basladi;
+    private bool _goruntuBitti;
+    private bool _sesBitti;
+    private bool _sesSaati;
+    private int _kusak;
+
+    public bool Oynuyor { get; private set; }
+
+    /// <summary>Oynatma bitince (videonun sonu) ya da motor hata verince.</summary>
+    public event Action<string?>? Bitti;
+
+    /// <summary>Saatin gösterdiği yer (saniye, videonun başına göre).</summary>
+    public double Konum
+    {
+        get
+        {
+            lock (_kilit)
+            {
+                if (!Oynuyor || !_basladi)
+                {
+                    return _bas;
+                }
+
+                if (_sesSaati && _ses is not null)
+                {
+                    return _bas + (double)_ses.Calinan / SesCikisi.Hz;
+                }
+
+                return _bas + (_saat?.Elapsed.TotalSeconds ?? 0);
+            }
+        }
+    }
+
+    public void Baslat(Video v, double t, int w, int h, int sesIzi)
+    {
+        Durdur();
+        var kusak = ++_kusak;
+        var cts = new CancellationTokenSource();
+        lock (_kilit)
+        {
+            _cts = cts;
+            _bas = Math.Max(0, t);
+            _goruntuHazir = false;
+            _sesHazir = sesIzi < 0 || v.Sesler.Count == 0 || Ortam.Denetimde;
+            _basladi = false;
+            _goruntuBitti = false;
+            _sesBitti = _sesHazir;
+            _saat = null;
+            Oynuyor = true;
+            _ses = _sesHazir ? null : SesCikisi.Ac();
+            _sesSaati = _ses is not null;
+            if (_ses is null)
+            {
+                _sesHazir = true;
+                _sesBitti = true;
+            }
+        }
+
+        var ss = Arguman.Mikro(Math.Max(0, v.Tb.MikroAsagi(v.Damga(_bas)) - v.BaslangicUs));
+        var fps = Math.Min(60, v.KareHizi > 1 ? v.KareHizi : 30);
+        var fpsYazi = fps.ToString("0.###", CultureInfo.InvariantCulture);
+        _ = Task.Run(() => GoruntuAsync(v, ss, fps, fpsYazi, w, h, kusak, cts.Token));
+        var ses = _ses;
+        if (ses is not null)
+        {
+            _ = Task.Run(() => SesAsync(v, ss, sesIzi, ses, kusak, cts.Token));
+        }
+    }
+
+    /// <summary>Gösterilme zamanı gelmiş en son kare (daha eskiler atılır); yoksa null.</summary>
+    public Kare? SiradakiKare()
+    {
+        Kare? son = null;
+        var bitti = false;
+        lock (_kilit)
+        {
+            if (!Oynuyor)
+            {
+                return null;
+            }
+
+            if (!_basladi)
+            {
+                if (_goruntuHazir && _sesHazir)
+                {
+                    BaslatSaati();
+                }
+                else
+                {
+                    return null;
+                }
+            }
+        }
+
+        var konum = Konum;
+        lock (_kilit)
+        {
+            while (_kuyruk.Count > 0 && _kuyruk.Peek().Zaman <= konum + 0.004)
+            {
+                son = _kuyruk.Dequeue();
+                _bos.Release();
+            }
+
+            if (_kuyruk.Count == 0 && _goruntuBitti && _sesBitti)
+            {
+                bitti = true;
+            }
+        }
+
+        if (bitti)
+        {
+            var b = son?.Zaman;
+            Durdur(b ?? Konum);
+            Bitti?.Invoke(null);
+        }
+
+        return son;
+    }
+
+    public void Durdur() => Durdur(Konum);
+
+    private void Durdur(double konum)
+    {
+        CancellationTokenSource? cts;
+        SesCikisi? ses;
+        lock (_kilit)
+        {
+            if (!Oynuyor)
+            {
+                return;
+            }
+
+            _bas = konum;
+            Oynuyor = false;
+            cts = _cts;
+            _cts = null;
+            ses = _ses;
+            _ses = null;
+            while (_kuyruk.Count > 0)
+            {
+                _kuyruk.Dequeue();
+                _bos.Release();
+            }
+        }
+
+        cts?.Cancel();
+        ses?.Dispose();
+    }
+
+    private void BaslatSaati()
+    {
+        _basladi = true;
+        if (_sesSaati && _ses is not null)
+        {
+            _ses.Baslat();
+        }
+        else
+        {
+            _saat = System.Diagnostics.Stopwatch.StartNew();
+        }
+    }
+
+    private async Task GoruntuAsync(Video v, string ss, double fps, string fpsYazi, int w, int h, int kusak, CancellationToken iptal)
+    {
+        string? hata = null;
+        try
+        {
+            var boy = w * h * 4;
+            var i = 0;
+            var sonuc = await Surec.CalistirAsync(Motor.Ffmpeg, new[]
+            {
+                "-hide_banner", "-nostdin", "-v", "error", "-ss", ss, "-i", v.Yol, "-map", "0:V:0", "-an", "-sn",
+                "-vf", "fps=" + fpsYazi + ",scale=" + w.ToString(CultureInfo.InvariantCulture) + ":" + h.ToString(CultureInfo.InvariantCulture) +
+                       ":flags=bilinear,format=bgra",
+                "-f", "rawvideo", "-",
+            }, iptal, ikili: async akis =>
+            {
+                while (!iptal.IsCancellationRequested)
+                {
+                    var tampon = new byte[boy];
+                    var n = 0;
+                    while (n < boy)
+                    {
+                        var r = await akis.ReadAsync(tampon, n, boy - n, iptal).ConfigureAwait(false);
+                        if (r <= 0)
+                        {
+                            return;
+                        }
+
+                        n += r;
+                    }
+
+                    await _bos.WaitAsync(iptal).ConfigureAwait(false);
+                    lock (_kilit)
+                    {
+                        if (kusak != _kusak || !Oynuyor)
+                        {
+                            _bos.Release();
+                            return;
+                        }
+
+                        _kuyruk.Enqueue(new Kare(w, h, tampon, _bas + i / fps));
+                        _goruntuHazir = true;
+                    }
+
+                    i++;
+                }
+            }).ConfigureAwait(false);
+            if (!sonuc.Iptal && sonuc.Kod != 0 && i == 0)
+            {
+                hata = Hatalar.Okuma(sonuc.Hata);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex) when (ex is MotorHatasi or IOException or ObjectDisposedException)
+        {
+            hata = ex.Message;
+        }
+
+        lock (_kilit)
+        {
+            if (kusak != _kusak)
+            {
+                return;
+            }
+
+            _goruntuBitti = true;
+            _goruntuHazir = true; // kare gelmese de saat başlasın (yoksa ses beklerdi)
+        }
+
+        if (hata is not null)
+        {
+            Gunluk.Yaz("Önizleme görüntüsü: " + hata);
+            Durdur(Konum);
+            Bitti?.Invoke(hata);
+        }
+    }
+
+    private async Task SesAsync(Video v, string ss, int sesIzi, SesCikisi ses, int kusak, CancellationToken iptal)
+    {
+        try
+        {
+            await Surec.CalistirAsync(Motor.Ffmpeg, new[]
+            {
+                "-hide_banner", "-nostdin", "-v", "error", "-ss", ss, "-i", v.Yol, "-map", "0:a:" + sesIzi.ToString(CultureInfo.InvariantCulture),
+                "-vn", "-sn", "-ac", "2", "-ar", SesCikisi.Hz.ToString(CultureInfo.InvariantCulture), "-f", "s16le", "-",
+            }, iptal, ikili: akis => ses.CalAsync(akis, () =>
+            {
+                lock (_kilit)
+                {
+                    if (kusak == _kusak)
+                    {
+                        _sesHazir = true;
+                    }
+                }
+            }, iptal)).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex) when (ex is MotorHatasi or IOException or ObjectDisposedException)
+        {
+            Gunluk.Yaz("Önizleme sesi: " + ex.Message);
+        }
+
+        lock (_kilit)
+        {
+            if (kusak == _kusak && Oynuyor)
+            {
+                // Ses görüntüden önce bittiyse saat, sesin bittiği yerden duvar saatiyle sürer.
+                if (_basladi && _sesSaati && _ses is not null)
+                {
+                    _bas += (double)_ses.Calinan / SesCikisi.Hz;
+                    _saat = System.Diagnostics.Stopwatch.StartNew();
+                }
+
+                _sesSaati = false;
+                _sesHazir = true;
+                _sesBitti = true;
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        Durdur();
+        _bos.Dispose();
+    }
+}

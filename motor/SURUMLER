@@ -1,0 +1,9 @@
+# Relios Kırp motoru: resmî kaynaklar, sabit sürüm ve commit (derle.sh commit'i ayrıca denetler).
+# FFmpeg: 9.0 serisinin en son kararlı sürümü (Relios Export'un kullandığıyla aynı seri ve sürüm).
+FFMPEG_DEPO=https://github.com/FFmpeg/FFmpeg.git
+FFMPEG_ETIKET=n9.0.3
+FFMPEG_COMMIT=76c070aa057b590b75343e848f8b98b03c496572
+# dav1d: AV1 çözücü (VideoLAN), en son kararlı sürüm.
+DAV1D_DEPO=https://github.com/videolan/dav1d.git
+DAV1D_ETIKET=1.5.5
+DAV1D_COMMIT=6c7bee685677fd997a431302be4fea8ea4017606

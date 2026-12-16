@@ -1,0 +1,8 @@
+bin/
+obj/
+out/
+out-*/
+motor/_cikti/
+motor/_derleme/
+deneme/v/
+teslim/

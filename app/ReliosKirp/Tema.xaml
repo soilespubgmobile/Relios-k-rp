@@ -1,0 +1,530 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    x:Class="ReliosKirp.Tema">
+
+  <!-- Palet: tasarım tuvaliyle birebir (tasarim/uret.py C sözlüğü). Durum zeminleri renk %14 + kart, kenarları %30. -->
+  <SolidColorBrush x:Key="Cerceve" Color="#262C36"/>
+  <SolidColorBrush x:Key="Pencere" Color="#0E1118"/>
+  <SolidColorBrush x:Key="Kart" Color="#151A21"/>
+  <SolidColorBrush x:Key="Kart2" Color="#1C212A"/>
+  <SolidColorBrush x:Key="Secili" Color="#282E39"/>
+  <SolidColorBrush x:Key="Cizgi" Color="#232831"/>
+  <SolidColorBrush x:Key="CizgiInce" Color="#1C2128"/>
+  <SolidColorBrush x:Key="Cip" Color="#1E242D"/>
+  <SolidColorBrush x:Key="DugmeKenar" Color="#2A303A"/>
+  <SolidColorBrush x:Key="KutuKenar" Color="#2A303B"/>
+  <SolidColorBrush x:Key="IpucuKenar" Color="#343B47"/>
+  <SolidColorBrush x:Key="Kaydirma" Color="#3A414D"/>
+  <SolidColorBrush x:Key="FarkSatir" Color="#201F25"/>
+  <SolidColorBrush x:Key="Yazi1" Color="#EEF0F4"/>
+  <SolidColorBrush x:Key="Yazi2" Color="#B9BEC7"/>
+  <SolidColorBrush x:Key="Yazi3" Color="#9299A4"/>
+  <SolidColorBrush x:Key="Yazi4" Color="#888E99"/>
+  <SolidColorBrush x:Key="Vurgu" Color="#90AFFF"/>
+  <SolidColorBrush x:Key="VurguUstu" Color="#ABC5FF"/>
+  <SolidColorBrush x:Key="VurguYazi" Color="#0F1836"/>
+  <SolidColorBrush x:Key="VurguZemin" Color="#262F40"/>
+  <SolidColorBrush x:Key="VurguKenar" Color="#3A4764"/>
+  <SolidColorBrush x:Key="Iyi" Color="#62D8A6"/>
+  <SolidColorBrush x:Key="IyiZemin" Color="#203534"/>
+  <SolidColorBrush x:Key="IyiKenar" Color="#2C5349"/>
+  <SolidColorBrush x:Key="Fark" Color="#EC777A"/>
+  <SolidColorBrush x:Key="FarkZemin" Color="#33272D"/>
+  <SolidColorBrush x:Key="FarkKenar" Color="#56363C"/>
+  <SolidColorBrush x:Key="FarkRozetYazi" Color="#2A0E10"/>
+  <SolidColorBrush x:Key="Uyari" Color="#F3C05D"/>
+  <SolidColorBrush x:Key="UyariZemin" Color="#343129"/>
+  <SolidColorBrush x:Key="UyariKenar" Color="#584C33"/>
+  <SolidColorBrush x:Key="UyariRozetYazi" Color="#14100A"/>
+  <!-- İç ışıklar: kartın üstünde %3, seçili sekmede %5, birincil düğmede %35 beyaz -->
+  <SolidColorBrush x:Key="Isik" Color="#08FFFFFF"/>
+  <SolidColorBrush x:Key="SekmeIsik" Color="#0DFFFFFF"/>
+  <SolidColorBrush x:Key="BirincilIsik" Color="#59FFFFFF"/>
+  <SolidColorBrush x:Key="BaslikUstu" Color="#14FFFFFF"/>
+  <SolidColorBrush x:Key="KapatUstu" Color="#C42B1C"/>
+
+  <FontFamily x:Key="Yazi">Segoe UI Variable Text, Segoe UI</FontFamily>
+  <FontFamily x:Key="Simge">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+
+  <!-- Klavye odağı: tuvaldeki gibi 2 px mavi çerçeve, 2 px dışarıda (fareyle tıklayınca çıkmaz) -->
+  <Style x:Key="OdakCercevesi">
+    <Setter Property="Control.Template">
+      <Setter.Value>
+        <ControlTemplate>
+          <Border Margin="-4" BorderBrush="{StaticResource Vurgu}" BorderThickness="2" CornerRadius="11" SnapsToDevicePixels="True"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="SekmeOdakCercevesi">
+    <Setter Property="Control.Template">
+      <Setter.Value>
+        <ControlTemplate>
+          <Border Margin="-3" BorderBrush="{StaticResource Vurgu}" BorderThickness="2" CornerRadius="9" SnapsToDevicePixels="True"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- Düğme temeli: 8 px köşe; Tag verilirse üstte 1 px iç ışık; sönükken %38 -->
+  <ControlTemplate x:Key="DugmeSablonu8" TargetType="Button">
+    <Border x:Name="Kutu" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" SnapsToDevicePixels="True">
+      <Grid>
+        <Border x:Name="Isik" BorderBrush="{TemplateBinding Tag}" BorderThickness="0,1,0,0" CornerRadius="7"/>
+        <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Stretch" RecognizesAccessKey="False"/>
+      </Grid>
+    </Border>
+    <ControlTemplate.Triggers>
+      <Trigger Property="IsEnabled" Value="False">
+        <Setter TargetName="Kutu" Property="Opacity" Value="0.38"/>
+        <Setter TargetName="Isik" Property="Visibility" Value="Collapsed"/>
+      </Trigger>
+    </ControlTemplate.Triggers>
+  </ControlTemplate>
+
+  <ControlTemplate x:Key="DugmeSablonu10" TargetType="Button">
+    <Border x:Name="Kutu" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10" SnapsToDevicePixels="True">
+      <Grid>
+        <Border x:Name="Isik" BorderBrush="{TemplateBinding Tag}" BorderThickness="0,1,0,0" CornerRadius="9"/>
+        <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Stretch" RecognizesAccessKey="False"/>
+      </Grid>
+    </Border>
+    <ControlTemplate.Triggers>
+      <Trigger Property="IsEnabled" Value="False">
+        <Setter TargetName="Kutu" Property="Opacity" Value="0.38"/>
+        <Setter TargetName="Isik" Property="Visibility" Value="Collapsed"/>
+      </Trigger>
+    </ControlTemplate.Triggers>
+  </ControlTemplate>
+
+  <Style x:Key="DugmeTemel" TargetType="Button">
+    <Setter Property="FontFamily" Value="{StaticResource Yazi}"/>
+    <Setter Property="FontSize" Value="14"/>
+    <Setter Property="Height" Value="44"/>
+    <Setter Property="Padding" Value="16,0"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource OdakCercevesi}"/>
+    <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+    <Setter Property="ToolTipService.InitialShowDelay" Value="250"/>
+    <Setter Property="Template" Value="{StaticResource DugmeSablonu8}"/>
+  </Style>
+
+  <!-- Birincil: mavi, üstte ince ışık (Varsayılana dön) -->
+  <Style x:Key="Birincil" TargetType="Button" BasedOn="{StaticResource DugmeTemel}">
+    <Setter Property="Background" Value="{StaticResource Vurgu}"/>
+    <Setter Property="Foreground" Value="{StaticResource VurguYazi}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource Vurgu}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="Padding" Value="15,0,18,0"/>
+    <Setter Property="Tag" Value="{StaticResource BirincilIsik}"/>
+    <Style.Triggers>
+      <MultiTrigger>
+        <MultiTrigger.Conditions>
+          <Condition Property="IsMouseOver" Value="True"/>
+          <Condition Property="IsEnabled" Value="True"/>
+        </MultiTrigger.Conditions>
+        <Setter Property="Background" Value="{StaticResource VurguUstu}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource VurguUstu}"/>
+      </MultiTrigger>
+    </Style.Triggers>
+  </Style>
+
+  <!-- İkincil: kart2 zemin, #2A303A kenar (Şu anki hâli varsayılan yap, Vazgeç) -->
+  <Style x:Key="Ikincil" TargetType="Button" BasedOn="{StaticResource DugmeTemel}">
+    <Setter Property="Background" Value="{StaticResource Kart2}"/>
+    <Setter Property="Foreground" Value="{StaticResource Yazi1}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource DugmeKenar}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="FontWeight" Value="Normal"/>
+    <Setter Property="Padding" Value="14,0,16,0"/>
+    <Style.Triggers>
+      <MultiTrigger>
+        <MultiTrigger.Conditions>
+          <Condition Property="IsMouseOver" Value="True"/>
+          <Condition Property="IsEnabled" Value="True"/>
+        </MultiTrigger.Conditions>
+        <Setter Property="Background" Value="{StaticResource Secili}"/>
+      </MultiTrigger>
+    </Style.Triggers>
+  </Style>
+
+  <!-- Sade: zeminsiz, soluk yazı (Fabrika ayarına dön) -->
+  <Style x:Key="Sade" TargetType="Button" BasedOn="{StaticResource DugmeTemel}">
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Foreground" Value="{StaticResource Yazi3}"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="FontWeight" Value="Normal"/>
+    <Setter Property="Padding" Value="12,0"/>
+    <Style.Triggers>
+      <MultiTrigger>
+        <MultiTrigger.Conditions>
+          <Condition Property="IsMouseOver" Value="True"/>
+          <Condition Property="IsEnabled" Value="True"/>
+        </MultiTrigger.Conditions>
+        <Setter Property="Background" Value="{StaticResource Kart2}"/>
+        <Setter Property="Foreground" Value="{StaticResource Yazi1}"/>
+      </MultiTrigger>
+    </Style.Triggers>
+  </Style>
+
+  <!-- Hayalet: kart zeminli, 10 px köşe, iç ışık (Geçmiş, Ayarlar) -->
+  <Style x:Key="Hayalet" TargetType="Button" BasedOn="{StaticResource DugmeTemel}">
+    <Setter Property="Template" Value="{StaticResource DugmeSablonu10}"/>
+    <Setter Property="Background" Value="{StaticResource Kart}"/>
+    <Setter Property="Foreground" Value="{StaticResource Yazi2}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource Kart}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="FontWeight" Value="Normal"/>
+    <Setter Property="Padding" Value="13,0"/>
+    <Setter Property="Tag" Value="{StaticResource Isik}"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter Property="Background" Value="{StaticResource Kart2}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Kart2}"/>
+        <Setter Property="Foreground" Value="{StaticResource Yazi1}"/>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+
+  <!-- Uyarı düğmesi: sarı zemin ve kenar (Tamam, gördüm) -->
+  <Style x:Key="UyariDugme" TargetType="Button" BasedOn="{StaticResource DugmeTemel}">
+    <Setter Property="Template" Value="{StaticResource DugmeSablonu10}"/>
+    <Setter Property="Height" Value="36"/>
+    <Setter Property="Background" Value="{StaticResource UyariZemin}"/>
+    <Setter Property="Foreground" Value="{StaticResource Uyari}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource UyariKenar}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="FontSize" Value="13.5"/>
+    <Setter Property="Padding" Value="13,0"/>
+  </Style>
+
+  <Style x:Key="Tehlike" TargetType="Button" BasedOn="{StaticResource DugmeTemel}">
+    <Setter Property="Background" Value="{StaticResource FarkZemin}"/>
+    <Setter Property="Foreground" Value="{StaticResource Fark}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource FarkKenar}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+  </Style>
+
+  <!-- Eski simge düğmesi (küçük pencerelerde) -->
+  <Style x:Key="SimgeDugme" TargetType="Button" BasedOn="{StaticResource DugmeTemel}">
+    <Setter Property="Height" Value="36"/>
+    <Setter Property="Padding" Value="12,0"/>
+    <Setter Property="FontSize" Value="13"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Foreground" Value="{StaticResource Yazi2}"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter Property="Background" Value="{StaticResource Kart2}"/>
+        <Setter Property="Foreground" Value="{StaticResource Yazi1}"/>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+
+  <!-- Başlık çubuğu düğmeleri (küçült, kapat): 46 × 40 -->
+  <Style x:Key="BaslikDugme" TargetType="Button">
+    <Setter Property="Width" Value="46"/>
+    <Setter Property="Height" Value="40"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Foreground" Value="{StaticResource Yazi2}"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="IsTabStop" Value="False"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border Background="{TemplateBinding Background}">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter Property="Background" Value="{StaticResource BaslikUstu}"/>
+        <Setter Property="Foreground" Value="{StaticResource Yazi1}"/>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+
+  <Style x:Key="KapatDugme" TargetType="Button" BasedOn="{StaticResource BaslikDugme}">
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter Property="Background" Value="{StaticResource KapatUstu}"/>
+        <Setter Property="Foreground" Value="White"/>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+
+  <!-- Sekme: tek zeminde bölümler; seçili #282E39 + %5 iç ışık, yarı kalın; seçili değil soluk, orta kalınlık -->
+  <Style x:Key="Sekme" TargetType="RadioButton">
+    <Setter Property="FontFamily" Value="{StaticResource Yazi}"/>
+    <Setter Property="FontSize" Value="14"/>
+    <Setter Property="FontWeight" Value="Medium"/>
+    <Setter Property="Foreground" Value="{StaticResource Yazi3}"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Height" Value="36"/>
+    <Setter Property="Padding" Value="12,0,14,0"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource SekmeOdakCercevesi}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="RadioButton">
+          <Border x:Name="Kutu" Background="{TemplateBinding Background}" CornerRadius="7" SnapsToDevicePixels="True">
+            <Grid>
+              <Border x:Name="Isik" BorderThickness="0,1,0,0" BorderBrush="Transparent" CornerRadius="7"/>
+              <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="Stretch" HorizontalAlignment="Left"/>
+            </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Kutu" Property="Background" Value="{StaticResource Secili}"/>
+              <Setter TargetName="Isik" Property="BorderBrush" Value="{StaticResource SekmeIsik}"/>
+              <Setter Property="Foreground" Value="{StaticResource Yazi1}"/>
+              <Setter Property="FontWeight" Value="SemiBold"/>
+            </Trigger>
+            <MultiTrigger>
+              <MultiTrigger.Conditions>
+                <Condition Property="IsMouseOver" Value="True"/>
+                <Condition Property="IsChecked" Value="False"/>
+              </MultiTrigger.Conditions>
+              <Setter Property="Foreground" Value="{StaticResource Yazi1}"/>
+            </MultiTrigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- Eski hap sekme (geri uyumluluk) -->
+  <Style x:Key="Hap" TargetType="RadioButton" BasedOn="{StaticResource Sekme}"/>
+
+  <!-- Açma / kapama anahtarı (tuvaldeki gibi 46 × 26): açıkken mavi, üstte ince ışık, 18 px koyu top; kapalıyken kenarlı, 16 px soluk top -->
+  <Style x:Key="Anahtar" TargetType="CheckBox">
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="Foreground" Value="{StaticResource Yazi1}"/>
+    <Setter Property="FontFamily" Value="{StaticResource Yazi}"/>
+    <Setter Property="FontSize" Value="14"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="CheckBox">
+          <Grid Background="Transparent">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <ContentPresenter x:Name="Icerik" VerticalAlignment="Center" Margin="0,0,16,0"/>
+            <Border x:Name="Yol" Grid.Column="1" Width="46" Height="26" CornerRadius="13" Background="{StaticResource Kart2}"
+                    BorderBrush="{StaticResource Cizgi}" BorderThickness="1" SnapsToDevicePixels="True">
+              <Grid>
+                <Border x:Name="Isik" BorderThickness="0,1,0,0" BorderBrush="Transparent" CornerRadius="12"/>
+                <Ellipse x:Name="Top" Width="16" Height="16" Fill="{StaticResource Yazi3}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0"/>
+              </Grid>
+            </Border>
+            <Border x:Name="Odak" Grid.Column="1" Margin="-4" BorderBrush="{StaticResource Vurgu}" BorderThickness="2" CornerRadius="17" Visibility="Collapsed"/>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="Content" Value="{x:Null}">
+              <Setter TargetName="Icerik" Property="Margin" Value="0"/>
+            </Trigger>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Yol" Property="Background" Value="{StaticResource Vurgu}"/>
+              <Setter TargetName="Yol" Property="BorderBrush" Value="{StaticResource Vurgu}"/>
+              <Setter TargetName="Isik" Property="BorderBrush" Value="{StaticResource BirincilIsik}"/>
+              <Setter TargetName="Top" Property="Width" Value="18"/>
+              <Setter TargetName="Top" Property="Height" Value="18"/>
+              <Setter TargetName="Top" Property="Fill" Value="{StaticResource VurguYazi}"/>
+              <Setter TargetName="Top" Property="HorizontalAlignment" Value="Right"/>
+              <Setter TargetName="Top" Property="Margin" Value="0,0,3,0"/>
+            </Trigger>
+            <MultiTrigger>
+              <MultiTrigger.Conditions>
+                <Condition Property="IsKeyboardFocused" Value="True"/>
+                <Condition Property="IsMouseOver" Value="False"/>
+              </MultiTrigger.Conditions>
+              <Setter TargetName="Odak" Property="Visibility" Value="Visible"/>
+            </MultiTrigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Opacity" Value="0.4"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- Seçim kutucuğu (tuvaldeki gibi 18 px, 5 px köşe): seçiliyken mavi ve koyu ✓, değilken kenarlı -->
+  <Style x:Key="Kutucuk" TargetType="CheckBox">
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <!-- Kutu ve yazı ortalı; tuvalde yazı satırlara bölünebiliyorsa (dosyadan al) ikisi de üste yaslanır (VerticalContentAlignment="Top") -->
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="Foreground" Value="{StaticResource Yazi1}"/>
+    <Setter Property="FontFamily" Value="{StaticResource Yazi}"/>
+    <Setter Property="FontSize" Value="14"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="CheckBox">
+          <Grid Background="Transparent">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Border x:Name="Kutu" Width="18" Height="18" CornerRadius="5" Background="{StaticResource Kart2}" BorderBrush="{StaticResource DugmeKenar}"
+                    BorderThickness="1" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" SnapsToDevicePixels="True">
+              <TextBlock x:Name="Isaret" Text="&#xE73E;" FontFamily="{StaticResource Simge}" FontSize="12" FontWeight="SemiBold"
+                         Foreground="{StaticResource VurguYazi}" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+            </Border>
+            <Border x:Name="Odak" Margin="-4" Width="26" Height="26" BorderBrush="{StaticResource Vurgu}" BorderThickness="2" CornerRadius="8"
+                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}" Visibility="Collapsed"/>
+            <ContentPresenter x:Name="Icerik" Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <!-- Ortalıyken yazıyı içeriğin kendisi ortalar (TarayiciYazi / TarayiciYigin, yarım pikseli tarayıcı gibi yuvarlar) -->
+            <Trigger Property="VerticalContentAlignment" Value="Center">
+              <Setter TargetName="Icerik" Property="VerticalAlignment" Value="Stretch"/>
+            </Trigger>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Kutu" Property="Background" Value="{StaticResource Vurgu}"/>
+              <Setter TargetName="Kutu" Property="BorderBrush" Value="{StaticResource Vurgu}"/>
+              <Setter TargetName="Isaret" Property="Visibility" Value="Visible"/>
+            </Trigger>
+            <MultiTrigger>
+              <MultiTrigger.Conditions>
+                <Condition Property="IsKeyboardFocused" Value="True"/>
+                <Condition Property="IsMouseOver" Value="False"/>
+              </MultiTrigger.Conditions>
+              <Setter TargetName="Odak" Property="Visibility" Value="Visible"/>
+            </MultiTrigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- İletişim kutusu düğmeleri (tuvaldeki d_birincil / d_ikincil: 40 px, 16 px yan boşluk, 13.5 px) ve küçük düğmeler (34 px, 13 px) -->
+  <Style x:Key="KutuBirincil" TargetType="Button" BasedOn="{StaticResource Birincil}">
+    <Setter Property="Height" Value="40"/>
+    <Setter Property="Padding" Value="16,0"/>
+    <Setter Property="FontSize" Value="13.5"/>
+  </Style>
+
+  <Style x:Key="KutuIkincil" TargetType="Button" BasedOn="{StaticResource Ikincil}">
+    <Setter Property="Height" Value="40"/>
+    <Setter Property="Padding" Value="16,0"/>
+    <Setter Property="FontSize" Value="13.5"/>
+  </Style>
+
+  <Style x:Key="KucukBirincil" TargetType="Button" BasedOn="{StaticResource Birincil}">
+    <Setter Property="Height" Value="34"/>
+    <Setter Property="Padding" Value="13,0"/>
+    <Setter Property="FontSize" Value="13"/>
+  </Style>
+
+  <Style x:Key="KucukIkincil" TargetType="Button" BasedOn="{StaticResource Ikincil}">
+    <Setter Property="Height" Value="34"/>
+    <Setter Property="Padding" Value="12,0"/>
+    <Setter Property="FontSize" Value="13"/>
+  </Style>
+
+  <!-- Kutunun sağ üstündeki kapatma düğmesi: 32 × 32, 8 px köşe, zeminsiz -->
+  <Style x:Key="KutuKapat" TargetType="Button" BasedOn="{StaticResource DugmeTemel}">
+    <Setter Property="Width" Value="32"/>
+    <Setter Property="Height" Value="32"/>
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Foreground" Value="{StaticResource Yazi3}"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter Property="Background" Value="{StaticResource Kart2}"/>
+        <Setter Property="Foreground" Value="{StaticResource Yazi1}"/>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+
+  <!-- İpucu: tasarımdaki gibi seçili zemin, #343B47 kenar, 8 px köşe, 12.5 px yazı -->
+  <Style TargetType="ToolTip">
+    <Setter Property="Background" Value="{StaticResource Secili}"/>
+    <Setter Property="Foreground" Value="{StaticResource Yazi1}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource IpucuKenar}"/>
+    <Setter Property="FontFamily" Value="{StaticResource Yazi}"/>
+    <Setter Property="FontSize" Value="12.5"/>
+    <Setter Property="Padding" Value="11,7"/>
+    <Setter Property="MaxWidth" Value="380"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ToolTip">
+          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                  CornerRadius="8" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+            <ContentPresenter/>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+    <Setter Property="ContentTemplate">
+      <Setter.Value>
+        <DataTemplate>
+          <TextBlock Text="{Binding}" TextWrapping="Wrap"/>
+        </DataTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- İnce kaydırma çubuğu: 4 px, #3A414D, yalnızca başparmak -->
+  <Style x:Key="KaydirmaBasparmak" TargetType="Thumb">
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Thumb">
+          <Border Background="{StaticResource Kaydirma}" CornerRadius="2"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style TargetType="ScrollBar">
+    <Setter Property="Width" Value="4"/>
+    <Setter Property="MinWidth" Value="4"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ScrollBar">
+          <Track x:Name="PART_Track" IsDirectionReversed="True">
+            <Track.Thumb>
+              <Thumb Style="{StaticResource KaydirmaBasparmak}"/>
+            </Track.Thumb>
+          </Track>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- Kaydırma alanı: içerik tam genişlikte, çubuk sağda 7 px içeride üstüne biner (tasarımdaki gibi) -->
+  <Style x:Key="InceKaydirma" TargetType="ScrollViewer">
+    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+    <Setter Property="HorizontalScrollBarVisibility" Value="Disabled"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ScrollViewer">
+          <Grid Background="{TemplateBinding Background}">
+            <ScrollContentPresenter x:Name="PART_ScrollContentPresenter" Margin="{TemplateBinding Padding}" CanContentScroll="False"/>
+            <ScrollBar x:Name="PART_VerticalScrollBar" HorizontalAlignment="Right" Margin="0,8,7,8" Width="4"
+                       Value="{TemplateBinding VerticalOffset}" Maximum="{TemplateBinding ScrollableHeight}"
+                       ViewportSize="{TemplateBinding ViewportHeight}" Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}"/>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+</ResourceDictionary>

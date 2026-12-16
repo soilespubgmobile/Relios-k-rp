@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Relios Kırp denemeleri için kaynak videolar (Ubuntu'nun FFmpeg'iyle; yalnızca deneme girdisi, programa girmez).
+# Her biri bir durumu sınar: B-kareli H.264 (OBS benzeri MOV), B-karesiz MP4, açık GOP'lu HEVC, MKV + Opus, değişken kare hızı,
+# çok ses izi + bölüm işaretleri, PCM ses, döndürülmüş video, AV1, VP9 WebM, ProRes, uzun GOP, sessiz video, MPEG-TS, 1080p60.
+set -euo pipefail
+OUT="${1:?klasor}"; mkdir -p "$OUT"; cd "$OUT"
+F="ffmpeg -hide_banner -loglevel error -y"
+V(){ echo "testsrc2=s=$1:r=$2:d=$3"; }
+A(){ echo "sine=f=330:r=48000:d=$1,volume=0.4,tremolo=f=0.7:d=0.9"; }
+cat > bolumler.txt <<'BOL'
+;FFMETADATA1
+[CHAPTER]
+TIMEBASE=1/1000
+START=0
+END=6000
+title=Giriş
+[CHAPTER]
+TIMEBASE=1/1000
+START=6000
+END=13000
+title=Orta
+[CHAPTER]
+TIMEBASE=1/1000
+START=13000
+END=20000
+title=Son
+BOL
+$F -f lavfi -i "$(V 640x360 60 20)" -f lavfi -i "$(A 20)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 3 -b_strategy 2 -g 120 -keyint_min 120 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 160k a_h264_bf3.mov
+$F -f lavfi -i "$(V 640x360 30 20)" -f lavfi -i "$(A 20)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 0 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart b_h264_bf0.mp4
+$F -f lavfi -i "$(V 640x360 30 20)" -f lavfi -i "$(A 20)" -map 0 -map 1 -c:v libx265 -preset fast -x265-params "keyint=60:min-keyint=60:open-gop=1:bframes=4:log-level=error" -tag:v hvc1 -pix_fmt yuv420p -c:a aac -b:a 128k c_hevc_opengop.mp4
+$F -f lavfi -i "$(V 640x360 30 20)" -f lavfi -i "$(A 20)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a libopus -b:a 96k d_h264_opus.mkv
+$F -f lavfi -i "$(V 640x360 60 20)" -f lavfi -i "$(A 20)" -map 0 -map 1 -vf "select='not(between(t,4,6)*mod(n,3))'" -fps_mode vfr -c:v libx264 -preset veryfast -bf 2 -g 90 -pix_fmt yuv420p -c:a aac -b:a 128k e_vfr.mp4
+$F -f lavfi -i "$(V 640x360 30 20)" -f lavfi -i "$(A 20)" -f lavfi -i "anoisesrc=c=pink:r=48000:d=20:a=0.2" -f lavfi -i "sine=f=880:r=48000:d=20" -i bolumler.txt -map 0 -map 1 -map 2 -map 3 -map_chapters 4 -c:v libx264 -preset veryfast -bf 2 -g 60 -pix_fmt yuv420p -c:a aac -b:a 128k -metadata:s:a:0 title=Masaustu -metadata:s:a:1 title=Mikrofon -metadata:s:a:2 title=Muzik f_cok_ses.mov
+$F -f lavfi -i "$(V 640x360 60 20)" -f lavfi -i "$(A 20)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 120 -sc_threshold 0 -pix_fmt yuv420p -c:a pcm_s16le g_pcm.mov
+$F -display_rotation 90 -f lavfi -i "$(V 640x360 30 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 3 -g 60 -pix_fmt yuv420p -c:a aac h_donuk.mp4 2>/dev/null || \
+  { $F -f lavfi -i "$(V 640x360 30 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 3 -g 60 -pix_fmt yuv420p -c:a aac -metadata:s:v:0 rotate=90 h_donuk.mp4; }
+$F -f lavfi -i "$(V 320x180 30 6)" -f lavfi -i "$(A 6)" -map 0 -map 1 -c:v libaom-av1 -cpu-used 8 -row-mt 1 -g 60 -b:v 300k -c:a aac i_av1.mp4
+$F -f lavfi -i "$(V 640x360 30 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -g 60 -b:v 600k -c:a libopus j_vp9.webm
+$F -f lavfi -i "$(V 640x360 30 8)" -f lavfi -i "$(A 8)" -map 0 -map 1 -c:v prores_ks -profile:v 0 -c:a pcm_s24le k_prores.mov
+$F -f lavfi -i "$(V 640x360 60 30)" -f lavfi -i "$(A 30)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 3 -g 600 -keyint_min 600 -sc_threshold 0 -pix_fmt yuv420p -c:a aac l_uzun_gop.mp4
+$F -f lavfi -i "$(V 640x360 30 10)" -c:v libx264 -preset veryfast -bf 2 -g 60 -pix_fmt yuv420p m_sessiz.mp4
+$F -f lavfi -i "$(V 640x360 30 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 60 -pix_fmt yuv420p -c:a aac -f mpegts n_ts.ts
+$F -f lavfi -i "$(V 1920x1080 60 10)" -f lavfi -i "$(A 10)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 3 -g 120 -keyint_min 120 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 160k o_1080p60.mov
+$F -f lavfi -i "$(A 8)" -c:a aac p_yalniz_ses.m4a
+printf 'bu bir video değil\n' > r_bozuk.mp4
+rm -f bolumler.txt
+ls -la
