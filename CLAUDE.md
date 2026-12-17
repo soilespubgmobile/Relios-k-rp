@@ -26,6 +26,12 @@ denetimi tamam: pencere 1143 ms, bellek 59 MB, boşta işlemci 0, kapanış 29 m
 bekleniyor (onaysız yapma).** Aşağıdaki "Yapılacaklar" 1-2 yapıldı. Aynı oturumda Ara'ya kullanıcının seçtiği a + b ve 4 hata düzeltmesi
 (Ara notu).
 
+**Yayın (17 Aralık 04:42): kullanıcı onay verdi** ("onay veriyorum başla": Kırp ve Ara için main + 1.0.0). main, surum-1.0.0'ın
+bda3c1f'inden açıldı (önceden main yoktu; depoların varsayılan dalı hâlâ surum-1.0.0, değiştirilmedi). **GitHub yayınını (release) bu
+oturum türü açamıyor** (REST 403: "Creating, editing, or deleting releases is not permitted for this session type"; GraphQL de kapalı).
+Atlatılmadı (iş akışına yayın adımı eklenmedi). Kullanıcıya `Relios-Kirp-1.0.0.exe` (SHA-256 `8fba95b6…cde460b`, feff06c'nin CI'ı) ve
+sürüm notu verildi; yayını kendisi açacak: etiket `v1.0.0`, hedef `main`, başlık "Relios Kırp 1.0.0". Ara aynı yoldan (Ara notu).
+
 **GitHub'da görülenler:**
 - Kırp fb2d1a6 (açık GOP, iki kopya, `.part`; aşağıdaki "Kapsamlı inceleme"): CI 49836135396 iki Windows'ta yalnızca kesim denetiminde düştü
   (birim, motor, pencere, açılış geçti): `q2_avi_bkare.avi kare 180-238 | bağımsız: çıktının kareleri aslında ardışık bulunamadı`. Eski ve
