@@ -31,15 +31,18 @@ internal sealed class Ayarlar
 
                 var ad = satir.Substring(0, i).Trim();
                 var deger = satir.Substring(i + 1).Trim();
-                if (ad == "KayitYeri" && (deger.Length == 0 || (Path.IsPathRooted(deger) && deger.IndexOfAny(Path.GetInvalidPathChars()) < 0)))
+                // Önce geçersiz karakter: .NET Framework'te Path.IsPathRooted geçersiz karakterli yolda hata verir (eskiden bozuk
+                // ayar dosyası programı hiç açtırmıyordu).
+                if (ad == "KayitYeri" && (deger.Length == 0 || (deger.IndexOfAny(Path.GetInvalidPathChars()) < 0 && Path.IsPathRooted(deger))))
                 {
                     a.KayitYeri = deger;
                 }
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             Gunluk.Hata("Ayarlar okunamadı", ex);
+            a = new Ayarlar();
         }
 
         return a;
@@ -48,10 +51,10 @@ internal sealed class Ayarlar
     public void Kaydet(string? yol = null)
     {
         var dosya = yol ?? Yol;
+        var gecici = dosya + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".yeni";
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(dosya)!);
-            var gecici = dosya + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".yeni";
             File.WriteAllText(gecici, "KayitYeri=" + KayitYeri.Replace("\r", "").Replace("\n", "") + "\r\n", new UTF8Encoding(false));
             if (File.Exists(dosya))
             {
@@ -65,6 +68,20 @@ internal sealed class Ayarlar
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Gunluk.Hata("Ayarlar kaydedilemedi", ex);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(gecici))
+                {
+                    File.Delete(gecici); // yerine konamadıysa geçici dosya klasörde kalmasın
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // en iyi çabayla
+            }
         }
     }
 }

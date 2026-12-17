@@ -117,6 +117,38 @@ internal static partial class Denetimler
         await Task.Delay(2500); // küçük resimler
         Resim(r, w, ekran, "02-video");
 
+        // 1b) Küçük resimler: yüklenirken başka yere bakılınca (burada daha da yakınlaştırılınca) yarıda bırakılan resim "çözülemeyen"
+        // sayılmaz, o yere dönülünce yüklenir (eskiden şeritte orası hep boş kalıyordu). Yarıda bırakılan resim, motor durdurulunca
+        // olduğu gibi boş döner.
+        r.Dogru(await Bekle(() => w.Cizelge.ResimlerTamam, 20000), "küçük resimler yüklendi");
+        var gercekYukle = w.Cizelge.ResimYukle!;
+        var yarida = 0;
+        w.Cizelge.ResimYukle = async (t, pw, ph, iptal) =>
+        {
+            try
+            {
+                await Task.Delay(4000, iptal);
+            }
+            catch (OperationCanceledException)
+            {
+                Interlocked.Increment(ref yarida);
+                return null;
+            }
+
+            return await gercekYukle(t, pw, ph, iptal);
+        };
+        w.Cizelge.Yakinlastir(0.8);
+        await Task.Delay(600);
+        w.Cizelge.Yakinlastir(0.8);
+        await Task.Delay(600);
+        w.Cizelge.ResimYukle = gercekYukle;
+        w.Cizelge.Yakinlastir(1.25);
+        var resimler = await Bekle(() => w.Cizelge.ResimlerTamam, 20000);
+        r.Dogru(yarida > 0 && resimler && w.Cizelge.OlmayanResimSayisi == 0,
+            "küçük resimler: yüklenirken yakınlaştırınca yarıda kalan resim (" + yarida.ToString(CultureInfo.InvariantCulture) + ") geri dönünce yükleniyor, şeritte boş yer yok (" +
+            w.Cizelge.OlmayanResimSayisi.ToString(CultureInfo.InvariantCulture) + ")");
+        w.Cizelge.Tumu();
+
         var v = w.Video!;
         var kareler = await KarelerAsync(mov);
         long KareAt(double t) => kareler.Last(k => k.Pts <= v.Damga(t)).Pts;
@@ -279,6 +311,23 @@ internal static partial class Denetimler
         r.Esit(w.KonumDamga, (long?)uSon, "sınırda: Shift + → ve 2 kez → ile imleç 20 sn'deki anahtar kareden 2 kare sonra");
         r.Esit(w.GosterilenDamga, (long?)uSon, "sınırda: ekranda o kare");
         await w.SecimiKaldirAsync();
+
+        // 7c) Ses dalgasının kendi iptali: ses izi hemen yeniden değişince önceki izin okuması arkada sürmez; açılamayan bir dosyayı açmayı
+        // denemek açık videonun dalgasını yarıda bırakmaz (eskiden ikisi de açmayla aynı iptali kullanıyordu).
+        r.Dogru(await w.VideoAcAsync(Path.Combine(videolar, "f_cok_ses.mov")), "çok sesli video açıldı");
+        r.Dogru(await Bekle(() => w.Dalga is { Bitti: true }, 30000), "1. izin ses dalgası okundu");
+        var tamDalga = w.Dalga!.Dolu;
+        w.SesIziSecDene(1);
+        var ikinciDalga = w.Dalga!;
+        w.SesIziSecDene(2);
+        r.Dogru(await Bekle(() => w.Dalga is { Bitti: true }, 30000) && w.Dalga!.Dolu >= tamDalga - 2, "3. izin ses dalgası okundu (" + w.Dalga!.Dolu.ToString(CultureInfo.InvariantCulture) + " kova)");
+        await Task.Delay(1500);
+        r.Dogru(!ReferenceEquals(ikinciDalga, w.Dalga) && ikinciDalga.Dolu < tamDalga / 2,
+            "ses izi hemen yeniden değişince 2. izin dalga okuması bırakıldı (" + ikinciDalga.Dolu.ToString(CultureInfo.InvariantCulture) + " / " + tamDalga.ToString(CultureInfo.InvariantCulture) + " kova)");
+        w.SesIziSecDene(0);
+        var acilmadi = !await w.VideoAcAsync(Path.Combine(videolar, "r_bozuk.mp4"));
+        r.Dogru(acilmadi && await Bekle(() => w.Dalga is { Bitti: true }, 30000) && w.Dalga!.Dolu >= tamDalga - 2,
+            "açılamayan dosyadan sonra açık videonun ses dalgası tamamlandı (" + w.Dalga!.Dolu.ToString(CultureInfo.InvariantCulture) + " / " + tamDalga.ToString(CultureInfo.InvariantCulture) + " kova)");
 
         // 8) Hatalı dosyalar: anlaşılır ileti, pencere sağlam.
         Kutu.DenetimYaniti = true;

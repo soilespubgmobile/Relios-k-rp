@@ -16,6 +16,31 @@ Kullanıcıyla her zaman Türkçe konuş. Kısa ve doğrudan ol. Depo herkese a�
 - 16 Aralık 18:26: "hata var mı kapsamlı incele". 21:00: "devam". 21:11: "yeni Claude'a geçeceğiz, GitHub bağlı olacak, en son kaldığımız
   yerden devam edelim, her şeyi bilsin": aşağıdaki DEVİR (21:20) bu istekle yazıldı ve yüklendi.
 
+## DEVİR (18 Aralık 2026, 02:40): Kırp 1.0.1, dal `surum-1.0.1`; önce bunu, sonra aşağıdaki 21:20'yi oku
+01:32 kullanıcı: "titizlikle incele hata var mı"; hangisi diye sorulunca "İkisi de" (önce Kırp, sonra Ara). Kırp'ın bütün kodu satır
+satır okundu. Düzeltmeler 1.0.1 (sürüm kuralı); yeni dal `surum-1.0.1` (surum-1.0.0'dan; main, bda3c1f, onun atası, fark yalnızca not).
+İş akışı artık `surum-*` dallarında da çalışır. **main'e ve yayına kullanıcı onaylamadan dokunma.**
+1. **Önizleme oynatması (gerçek hata):** ses görüntüden önce bitince (geç başlayan ya da erken biten ses, kısa ses izi) saat duvar
+   saatine geçerken başlangıç yeri (`_bas`) çalınan süre kadar ileri alınıyordu; sonraki karelerin zamanı da o kadar kayıyordu:
+   görüntü ses süresi kadar donuyor, oynatma o kadar geç bitiyordu (u_gec_ses.mp4'te 9 sn'den: 1,5 sn donma, son kare 13,47 sn > 12).
+   Şimdi `_bas` oynarken değişmez, sesin çalındığı süre ayrı (`_sesSuresi`). Denetim `KesimDenetimleri.OynatmaSaatiAsync` (kesim
+   denetiminin sonunda): ses aygıtı yerine saati duvar saati olan `SahteSes` (`Oynatici.SesAcici`, `ISesCikisi`; GitHub makinelerinde
+   ses aygıtı yok, denetimlerde ses hiç çalınmıyordu); eski kodla düştüğü görüldü. Yerelde `bash yerel/dene.sh oynatma <klasör>`
+   (motor derlenmediyse harness'a sistemin ffmpeg'i verilebilir: `harness.dll oynatma /usr/bin/ffmpeg /usr/bin/ffprobe <rapor> <klasör>`).
+2. **Küçük resimler:** yüklenirken kaydırılınca, yakınlaştırılınca ya da ses izi değişince yarıda bırakılan resim (motor durdurulunca
+   boş döner) "çözülemeyen" sayılıyor, şeritte o yer bir daha hiç yüklenmiyordu. Şimdi bırakılan yükleme işaretlenmez. Pencere
+   denetimi 1b (yavaş sahte yükleyiciyle iki kez yakınlaştırıp geri; `ZamanCizelgesi.ResimlerTamam`, `OlmayanResimSayisi`).
+3. **Ses dalgasının kendi iptali** (`_dalgaIptal`, `YeniDalga`): ses izi değişince önceki izin okuması arkada sürüyordu; açılamayan bir
+   dosyayı açmayı denemek açık videonun dalgasını yarıda bırakıyordu (açmayla aynı iptal). Pencere denetimi 7c (f_cok_ses.mov,
+   `SesIziSecDene`).
+4. **Ayar dosyası:** kayıt yerinde geçersiz karakter varsa (bozulmuş ya da elle değiştirilmiş dosya) program hiç açılmıyordu
+   (.NET Framework'te `Path.IsPathRooted` hata verir; "beklenmedik hata"). Şimdi önce karakterler denetlenir, okuma hatasında fabrika
+   ayarı; yerine konamayan geçici ayar dosyası silinir. Birim denetimi.
+- İncelenip sorun bulunmayanlar: kesim planı ve argümanlar, doğrulama (`OrnekKarsilastirici` dahil), süreç yönetimi ve iptal, motorun
+  açılması, ses çıkışı (WAVEHDR / MMTIME düzeni x64), kare dizini, JSON, klavye sırası, kayıt akışı, klasör seçici, pencere kapanışı.
+- Bilinen, tasarım: görüntüsü sesinden kısa videoda oynatma ses bitene kadar sürer (imleç sonda bekler).
+- Yerelde: tip denetimi geçti; birim 95 / 95 (Linux); oynatma denetimi geçti. **GitHub sonucu GÖRÜLMEDİ.** Sonra: Ara'nın ikinci incelemesi.
+
 ## DEVİR (16 Aralık 2026, 21:20): yeni oturum önce bunu, sonra Relios-Ara'nın CLAUDE.md'sini oku
 **Yayın / main onayı hâlâ yok** (16:55'te soruldu, yanıt gelmedi; onaysız yapma). Kullanıcıya verilen son exe'ler: Kırp 45b7efc
 (`b8974e5a…`), Ara 92d32eb (`53956b76…`). Sonrakilerin exe'si verilmedi.

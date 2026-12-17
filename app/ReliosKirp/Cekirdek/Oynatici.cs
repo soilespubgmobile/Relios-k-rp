@@ -12,9 +12,14 @@ internal sealed class Oynatici : IDisposable
     private readonly System.Collections.Concurrent.ConcurrentBag<byte[]> _havuz = new();
     private readonly SemaphoreSlim _bos = new(KuyrukBoyu, KuyrukBoyu);
     private CancellationTokenSource? _cts;
-    private SesCikisi? _ses;
+    private ISesCikisi? _ses;
     private System.Diagnostics.Stopwatch? _saat;
+
+    /// <summary>Oynatmanın başladığı yer (saniye). Oynarken değişmez: kareler de buna göre zamanlanır.</summary>
     private double _bas;
+
+    /// <summary>Ses görüntüden önce bittiyse o ana kadar çalınan süre (saniye): saat oradan duvar saatiyle sürer.</summary>
+    private double _sesSuresi;
     private bool _goruntuHazir;
     private bool _sesHazir;
     private bool _basladi;
@@ -24,6 +29,9 @@ internal sealed class Oynatici : IDisposable
     private int _kusak;
 
     public bool Oynuyor { get; private set; }
+
+    /// <summary>Yalnızca denetimler: ses aygıtının yerine konan çıkış (ses aygıtı olmayan makinede de oynatmanın saati denensin).</summary>
+    internal Func<ISesCikisi?>? SesAcici { get; set; }
 
     /// <summary>Oynatma bitince (videonun sonu) ya da motor hata verince.</summary>
     public event Action<string?>? Bitti;
@@ -45,7 +53,7 @@ internal sealed class Oynatici : IDisposable
                     return _bas + (double)_ses.Calinan / SesCikisi.Hz;
                 }
 
-                return _bas + (_saat?.Elapsed.TotalSeconds ?? 0);
+                return _bas + _sesSuresi + (_saat?.Elapsed.TotalSeconds ?? 0);
             }
         }
     }
@@ -60,14 +68,15 @@ internal sealed class Oynatici : IDisposable
         {
             _cts = cts;
             _bas = Math.Max(0, t);
+            _sesSuresi = 0;
             _goruntuHazir = false;
-            _sesHazir = sesIzi < 0 || v.Sesler.Count == 0 || Ortam.Denetimde;
+            _sesHazir = sesIzi < 0 || v.Sesler.Count == 0 || (Ortam.Denetimde && SesAcici is null);
             _basladi = false;
             _goruntuBitti = false;
             _sesBitti = _sesHazir;
             _saat = null;
             Oynuyor = true;
-            _ses = _sesHazir ? null : SesCikisi.Ac();
+            _ses = _sesHazir ? null : SesAcici is { } ac ? ac() : SesCikisi.Ac();
             _sesSaati = _ses is not null;
             if (_ses is null)
             {
@@ -159,7 +168,7 @@ internal sealed class Oynatici : IDisposable
     private bool Durdur(double konum, int? kusak = null)
     {
         CancellationTokenSource? cts;
-        SesCikisi? ses;
+        ISesCikisi? ses;
         lock (_kilit)
         {
             if (!Oynuyor || (kusak is not null && kusak != _kusak))
@@ -286,7 +295,7 @@ internal sealed class Oynatici : IDisposable
         }
     }
 
-    private async Task SesAsync(Video v, (string[] Girdi, long Hedef) ss, int sesIzi, SesCikisi ses, int kusak, CancellationToken iptal)
+    private async Task SesAsync(Video v, (string[] Girdi, long Hedef) ss, int sesIzi, ISesCikisi ses, int kusak, CancellationToken iptal)
     {
         try
         {
@@ -324,10 +333,11 @@ internal sealed class Oynatici : IDisposable
         {
             if (kusak == _kusak && Oynuyor)
             {
-                // Ses görüntüden önce bittiyse saat, sesin bittiği yerden duvar saatiyle sürer.
+                // Ses görüntüden önce bittiyse saat, sesin bittiği yerden duvar saatiyle sürer. Başlangıç yeri (_bas) değişmez: sıradaki
+                // kareler ona göre zamanlanır (eskiden _bas'a eklenince sonraki kareler ses süresi kadar geç gösteriliyor, görüntü donuyordu).
                 if (_basladi && _sesSaati && _ses is not null)
                 {
-                    _bas += (double)_ses.Calinan / SesCikisi.Hz;
+                    _sesSuresi = (double)_ses.Calinan / SesCikisi.Hz;
                     _saat = System.Diagnostics.Stopwatch.StartNew();
                 }
 

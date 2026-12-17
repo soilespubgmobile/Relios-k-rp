@@ -61,7 +61,7 @@ internal sealed partial class AnaPencere : Window
     private Video? _v;
     private KareDizini? _dizin;
     private SesDalgasi? _dalga;
-    private CancellationTokenSource? _videoIptal;
+    private CancellationTokenSource? _dalgaIptal;
     private int _sesIzi;
     private double _konum;
     private long? _konumDamga;
@@ -349,7 +349,7 @@ internal sealed partial class AnaPencere : Window
             _kapandi = true;
             AdimlariBirak();
             _acmaIptal?.Cancel();
-            _videoIptal?.Cancel();
+            _dalgaIptal?.Cancel();
             _kareIptal?.Cancel();
             _anahtarIptal?.Cancel();
             _cizelge.ResimleriBirak();

@@ -3,7 +3,7 @@ name: Relios Kırp
 on:
   workflow_dispatch:
   push:
-    branches: [surum-1.0.0, main]
+    branches: ['surum-*', main]
     paths:
       - 'app/**'
       - 'motor/**'

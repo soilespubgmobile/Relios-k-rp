@@ -85,6 +85,12 @@ internal sealed class ZamanCizelgesi : FrameworkElement
     /// <summary>Yüklenmekte olan küçük resimler bırakılır (pencere kapanınca motor boşuna çalışmasın).</summary>
     public void ResimleriBirak() => _resimIptal?.Cancel();
 
+    /// <summary>Denetimler için: çözülemeyen sayılan küçük resim yeri sayısı.</summary>
+    internal int OlmayanResimSayisi => _olmayanResimler.Count;
+
+    /// <summary>Denetimler için: görünen bütün küçük resim yerleri dolu mu.</summary>
+    internal bool ResimlerTamam => Video is not null && ActualWidth > 0 && ResimYerleri().All(x => _resimler.ContainsKey(ResimAnahtari(x.T)));
+
     public void VideoAyarla(Video? v, SesDalgasi? dalga)
     {
         _resimIptal?.Cancel();
@@ -400,6 +406,13 @@ internal sealed class ZamanCizelgesi : FrameworkElement
                 catch (Exception ex) when (ex is VideoHatasi or MotorHatasi or IOException)
                 {
                     Gunluk.Yaz("Küçük resim: " + ex.Message);
+                }
+
+                if (cts.IsCancellationRequested)
+                {
+                    // Yükleme bırakıldı (kaydırıldı, yakınlaştırıldı, ses izi değişti): motor durdurulunca resim boş döner. O yer
+                    // "çözülemeyen" sayılmaz, sonra yeniden istenir (eskiden şeritte orası hep boş kalıyordu).
+                    return;
                 }
 
                 _ = Dispatcher.BeginInvoke(new Action(() =>

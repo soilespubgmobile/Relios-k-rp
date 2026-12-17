@@ -318,6 +318,147 @@ internal static class KesimDenetimleri
         {
             r.Dogru(TurkceVeTemiz(ex.Message), "olmayan dosya: " + ex.Message);
         }
+
+        await OynatmaSaatiAsync(r, videolar);
+    }
+
+    /// <summary>
+    /// Önizleme oynatması, ses görüntüden önce bitince (u_gec_ses.mp4: ses 10,5 sn'de, görüntü 12 sn'de biter): saat sesin bittiği yerden
+    /// duvar saatiyle sürer, sonraki kareler zamanında gösterilir, oynatma görüntünün sonunda biter. Eskiden sonraki karelerin zamanı ses
+    /// süresi kadar kayıyordu: görüntü o kadar donuyor, oynatma o kadar geç bitiyordu. Ses aygıtının yerine saati duvar saati olan sahte
+    /// çıkış konur (GitHub makinelerinde ses aygıtı yok); ses motordan gerçekten okunur.
+    /// </summary>
+    internal static async Task OynatmaSaatiAsync(Rapor r, string videolar)
+    {
+        var yol = Path.Combine(videolar, "u_gec_ses.mp4");
+        if (!File.Exists(yol))
+        {
+            r.Hata("u_gec_ses.mp4 yok");
+            return;
+        }
+
+        var v = await Inceleme.AcAsync(yol, CancellationToken.None);
+        var son = v.Saniye(v.SonDamga);
+        var bas = Math.Max(0, son - 3); // ses 1,5 sn sonra biter, görüntü 3 sn sürer
+        using var o = new Oynatici { SesAcici = () => new SahteSes() };
+        var bitti = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        o.Bitti += h => bitti.TrySetResult(h);
+        o.Baslat(v, bas, 320, 180, 0);
+        var saat = System.Diagnostics.Stopwatch.StartNew();
+        double? ilk = null;
+        double sonGosterim = 0, sonKare = bas, enBuyukAtlama = 0;
+        var sayi = 0;
+        while (!bitti.Task.IsCompleted && saat.Elapsed.TotalSeconds < 20)
+        {
+            var k = o.SiradakiKare();
+            if (k is not null)
+            {
+                ilk ??= saat.Elapsed.TotalSeconds;
+                sonGosterim = saat.Elapsed.TotalSeconds;
+                enBuyukAtlama = Math.Max(enBuyukAtlama, k.Zaman - sonKare);
+                sonKare = k.Zaman;
+                sayi++;
+                o.Birak(k);
+            }
+
+            await Task.Delay(4);
+        }
+
+        var hata = bitti.Task.IsCompleted ? await bitti.Task : "20 sn'de bitmedi";
+        var sure = ilk is null ? 0 : sonGosterim - ilk.Value;
+        var tr = CultureInfo.InvariantCulture;
+        r.Dogru(hata is null && sayi >= 45 && sonKare >= son - 0.2 && sonKare <= son + 0.05 && enBuyukAtlama < 0.5 && sure < son - bas + 0.8,
+            "oynatma, ses görüntüden önce bitince: " + sayi.ToString(tr) + " kare gösterildi, son kare " + sonKare.ToString("0.000", tr) + " sn (görüntü " +
+            son.ToString("0.000", tr) + " sn), kareler arası en büyük atlama " + enBuyukAtlama.ToString("0.000", tr) + " sn, ilk kareden sona " +
+            sure.ToString("0.00", tr) + " sn" + (hata is null ? "" : " | " + hata));
+    }
+
+    /// <summary>Ses aygıtının yerine: örnekleri duvar saatiyle "çalar" (aygıttaki gibi: Baslat'a kadar saat durur, kalanı çalınınca döner).</summary>
+    private sealed class SahteSes : ISesCikisi
+    {
+        private readonly object _kilit = new();
+        private System.Diagnostics.Stopwatch? _saat;
+        private long _bayt;
+        private bool _kapali;
+
+        public long Calinan
+        {
+            get
+            {
+                lock (_kilit)
+                {
+                    return _saat is null ? 0 : Math.Min(_bayt / 4, (long)(_saat.Elapsed.TotalSeconds * SesCikisi.Hz));
+                }
+            }
+        }
+
+        private long Yazilan
+        {
+            get
+            {
+                lock (_kilit)
+                {
+                    return _bayt / 4;
+                }
+            }
+        }
+
+        private bool Kapali
+        {
+            get
+            {
+                lock (_kilit)
+                {
+                    return _kapali;
+                }
+            }
+        }
+
+        public void Baslat()
+        {
+            lock (_kilit)
+            {
+                _saat ??= System.Diagnostics.Stopwatch.StartNew();
+            }
+        }
+
+        public async Task CalAsync(Stream akis, Action? ilkTampon, CancellationToken iptal)
+        {
+            var t = new byte[SesCikisi.Hz / 20 * 4];
+            var ilk = true;
+            int n;
+            while ((n = await akis.ReadAsync(t, 0, t.Length, iptal).ConfigureAwait(false)) > 0)
+            {
+                lock (_kilit)
+                {
+                    _bayt += n;
+                }
+
+                if (ilk && Yazilan >= SesCikisi.Hz * 3 / 10)
+                {
+                    ilk = false;
+                    ilkTampon?.Invoke();
+                }
+            }
+
+            if (ilk)
+            {
+                ilkTampon?.Invoke();
+            }
+
+            while (!Kapali && Calinan < Yazilan)
+            {
+                await Task.Delay(5, iptal).ConfigureAwait(false);
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_kilit)
+            {
+                _kapali = true;
+            }
+        }
     }
 
     /// <summary>

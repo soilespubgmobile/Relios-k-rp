@@ -2,11 +2,24 @@ using System.Runtime.InteropServices;
 
 namespace ReliosKirp.Cekirdek;
 
+/// <summary>Önizleme sesinin çalındığı yer; oynatmanın saati odur. Windows'un ses çıkışı (<see cref="SesCikisi"/>); denetimlerde sahtesi.</summary>
+internal interface ISesCikisi : IDisposable
+{
+    /// <summary>Çalınan örnek sayısı (<see cref="SesCikisi.Hz"/>).</summary>
+    long Calinan { get; }
+
+    /// <summary>Çalmaya başlar (açılınca duraklatılmış bekler).</summary>
+    void Baslat();
+
+    /// <summary>Akıştaki sesi (48 kHz s16le stereo) çalar; ilk tamponlar hazır olunca <paramref name="ilkTampon"/>; çalınması bitince döner.</summary>
+    Task CalAsync(Stream akis, Action? ilkTampon, CancellationToken iptal);
+}
+
 /// <summary>
 /// Önizleme sesi: Windows'un kendi ses çıkışı (waveOut; 48 kHz, 16 bit, stereo). Saat olarak çalınan örnek sayısı kullanılır,
 /// görüntü buna göre gösterilir. Ses aygıtı yoksa açılmaz (önizleme sessiz sürer).
 /// </summary>
-internal sealed class SesCikisi : IDisposable
+internal sealed class SesCikisi : ISesCikisi
 {
     public const int Hz = 48000;
     private const int KareBayt = 4;

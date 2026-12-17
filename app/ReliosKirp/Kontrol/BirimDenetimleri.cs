@@ -334,6 +334,27 @@ internal static class BirimDenetimleri
         File.WriteAllBytes(yol, new byte[] { 0xFF, 0xFE, 0x00, 0x01, 0x02 });
         r.Esit(Ayarlar.Oku(yol).KayitYeri, "", "bozuk dosya fabrika ayarıyla açılıyor");
         r.Esit(Ayarlar.Oku(Path.Combine(Klasorler.Kok, "yok.txt")).KayitYeri, "", "dosya yoksa fabrika ayarı");
+
+        // Kayıt yerinde geçersiz karakter (bozulmuş ya da elle değiştirilmiş dosya): .NET Framework'te eskiden hata veriyor, program açılmıyordu.
+        foreach (var bozuk in new[] { klasor + "\0x", klasor + "|x", klasor + "\u0001", klasor + "<x" })
+        {
+            File.WriteAllText(yol, "KayitYeri=" + bozuk + "\r\n", new UTF8Encoding(false));
+            string? okunan;
+            try
+            {
+                okunan = Ayarlar.Oku(yol).KayitYeri;
+            }
+            catch (Exception ex)
+            {
+                okunan = ex.GetType().Name + ": " + ex.Message;
+            }
+
+            var gecersiz = bozuk.IndexOfAny(Path.GetInvalidPathChars()) >= 0;
+            r.Esit(okunan, gecersiz ? "" : bozuk, "geçersiz karakterli kayıt yeri hata vermeden yok sayılıyor (" + (int)bozuk.First(c => c < 32 || "|<".IndexOf(c) >= 0) + ")");
+        }
+
+        var artik = Directory.GetFiles(Path.GetDirectoryName(yol)!, Path.GetFileName(yol) + ".*.yeni");
+        r.Dogru(artik.Length == 0, "ayar kaydından geçici dosya kalmadı (" + artik.Length.ToString(CultureInfo.InvariantCulture) + ")");
     }
 
     private static void JsonOkuma(Rapor r)

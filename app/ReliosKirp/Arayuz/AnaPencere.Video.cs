@@ -55,6 +55,9 @@ internal sealed partial class AnaPencere
     /// <summary>Oynat düğmesine basmak (denetimler için).</summary>
     internal void OynatDurdurDene() => OynatDugmesi();
 
+    /// <summary>Dinlenen ses izini seçmek (denetimler için).</summary>
+    internal void SesIziSecDene(int iz) => SesIziSec(iz);
+
     internal void KaydiDurdur() => _kayitIptal?.Cancel();
 
     /// <summary>
@@ -151,8 +154,6 @@ internal sealed partial class AnaPencere
         }
 
         // Yeni video açıldı: eskisinin arkada süren işleri (ses dalgası, kareler) bırakılır.
-        _videoIptal?.Cancel();
-        _videoIptal = cts;
         _kareIptal?.Cancel();
         ++_kareIstek;
         ++_kareKusak;
@@ -161,7 +162,7 @@ internal sealed partial class AnaPencere
         AdimlariBirak();
         _v = v;
         _dizin = new KareDizini(v);
-        _dalga = new SesDalgasi();
+        var dalgaIptal = YeniDalga();
         _parcalar.Clear();
         _giris = null;
         _cikis = null;
@@ -186,7 +187,7 @@ internal sealed partial class AnaPencere
         Gunluk.Yaz("Video açıldı: " + v.Yol + " | " + v.KapAdi + " " + v.Kodek + " " + v.Genislik + "x" + v.Yukseklik + " " +
                    v.KareHizi.ToString("0.###", CultureInfo.InvariantCulture) + " fps, " + v.Sure.ToString("0.###", CultureInfo.InvariantCulture) + " sn");
         var ilk = GitAsync(0);
-        _ = DalgaOkuAsync(v, cts.Token);
+        _ = DalgaOkuAsync(v, dalgaIptal);
         _ = AnahtarlariOkuAsync();
         await ilk;
         if (ReferenceEquals(v, _v))
@@ -212,6 +213,20 @@ internal sealed partial class AnaPencere
         {
             Gunluk.Hata("Pencere", ex);
         }
+    }
+
+    /// <summary>
+    /// Yeni ses dalgası (yeni video ya da başka ses izi): öncekinin arkada süren okuması bırakılır. Dalganın kendi iptali vardır: açılamayan
+    /// bir dosyayı açmayı denemek açık videonun dalgasını yarıda bırakmaz (eskiden açma ile aynı iptali kullanıyordu), ses izi değişince
+    /// önceki izin okuması arkada sürmez.
+    /// </summary>
+    private CancellationToken YeniDalga()
+    {
+        _dalgaIptal?.Cancel();
+        var cts = new CancellationTokenSource();
+        _dalgaIptal = cts;
+        _dalga = new SesDalgasi();
+        return cts.Token;
     }
 
     private async Task DalgaOkuAsync(Video v, CancellationToken iptal)
@@ -343,12 +358,12 @@ internal sealed partial class AnaPencere
             Oynat(t);
         }
 
-        _dalga = new SesDalgasi();
+        var dalgaIptal = YeniDalga();
         _cizelge.VideoAyarla(_v, _dalga);
         _cizelge.KonumAyarla(_konum);
         Durumlar();
         ParcalariCizelgeye();
-        _ = DalgaOkuAsync(_v, _videoIptal?.Token ?? CancellationToken.None);
+        _ = DalgaOkuAsync(_v, dalgaIptal);
     }
 
     private void EkranYazisi(string? metin)

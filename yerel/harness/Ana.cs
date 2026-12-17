@@ -28,6 +28,10 @@ internal static class Ana
         {
             BirimDenetimleri.Calistir(r);
         }
+        else if (a[0] == "oynatma")
+        {
+            await KesimDenetimleri.OynatmaSaatiAsync(r, a[4]);
+        }
         else
         {
             await KesimDenetimleri.KesimAsync(r, a[4], true);
