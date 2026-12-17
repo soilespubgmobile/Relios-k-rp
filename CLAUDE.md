@@ -30,7 +30,9 @@ bekleniyor (onaysız yapma).** Aşağıdaki "Yapılacaklar" 1-2 yapıldı. Aynı
 bda3c1f'inden açıldı (önceden main yoktu; depoların varsayılan dalı hâlâ surum-1.0.0, değiştirilmedi). **GitHub yayınını (release) bu
 oturum türü açamıyor** (REST 403: "Creating, editing, or deleting releases is not permitted for this session type"; GraphQL de kapalı).
 Atlatılmadı (iş akışına yayın adımı eklenmedi). Kullanıcıya `Relios-Kirp-1.0.0.exe` (SHA-256 `8fba95b6…cde460b`, feff06c'nin CI'ı) ve
-sürüm notu verildi; yayını kendisi açacak: etiket `v1.0.0`, hedef `main`, başlık "Relios Kırp 1.0.0". Ara aynı yoldan (Ara notu).
+sürüm notu verildi; yayını kendisi açacak: etiket `v1.0.0`, hedef `main`, başlık "Relios Kırp 1.0.0". Ara aynı yoldan (Ara notu): 08:55'te
+Ara'nın main'i açıldı (27fa4bb; kod 3be2711, CI 49975687608 iki Windows'ta yeşil), `Relios-Ara-1.0.0.exe` (SHA-256 `47ceaaf7…64b52e`) ve
+sürüm notu verildi. **İki programda da bekleyen iş yok;** yayınları kullanıcı açacak.
 
 **GitHub'da görülenler:**
 - Kırp fb2d1a6 (açık GOP, iki kopya, `.part`; aşağıdaki "Kapsamlı inceleme"): CI 49836135396 iki Windows'ta yalnızca kesim denetiminde düştü
