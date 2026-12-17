@@ -33,6 +33,8 @@ Atlatılmadı (iş akışına yayın adımı eklenmedi). Kullanıcıya `Relios-K
 sürüm notu verildi; yayını kendisi açacak: etiket `v1.0.0`, hedef `main`, başlık "Relios Kırp 1.0.0". Ara aynı yoldan (Ara notu): 08:55'te
 Ara'nın main'i açıldı (27fa4bb; kod 3be2711, CI 49975687608 iki Windows'ta yeşil), `Relios-Ara-1.0.0.exe` (SHA-256 `47ceaaf7…64b52e`) ve
 sürüm notu verildi. **İki programda da bekleyen iş yok;** yayınları kullanıcı açacak.
+**Ara 1.0.1 (18 Aralık 01:00):** kullanıcının "kapsamlı incele" isteğiyle Ara'da 8 düzeltme; Ara 1.0.0 hiç yayımlanmadı, Ara'nın main'i
+1.0.1'e (2d027bb) taşındı, `Relios-Ara-1.0.1.exe` verildi (ayrıntı Ara notunda). Kırp'ta değişiklik yok.
 
 **GitHub'da görülenler:**
 - Kırp fb2d1a6 (açık GOP, iki kopya, `.part`; aşağıdaki "Kapsamlı inceleme"): CI 49836135396 iki Windows'ta yalnızca kesim denetiminde düştü
