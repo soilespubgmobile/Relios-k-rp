@@ -39,7 +39,13 @@ satır okundu. Düzeltmeler 1.0.1 (sürüm kuralı); yeni dal `surum-1.0.1` (sur
 - İncelenip sorun bulunmayanlar: kesim planı ve argümanlar, doğrulama (`OrnekKarsilastirici` dahil), süreç yönetimi ve iptal, motorun
   açılması, ses çıkışı (WAVEHDR / MMTIME düzeni x64), kare dizini, JSON, klavye sırası, kayıt akışı, klasör seçici, pencere kapanışı.
 - Bilinen, tasarım: görüntüsü sesinden kısa videoda oynatma ses bitene kadar sürer (imleç sonda bekler).
-- Yerelde: tip denetimi geçti; birim 95 / 95 (Linux); oynatma denetimi geçti. **GitHub sonucu GÖRÜLMEDİ.** Sonra: Ara'nın ikinci incelemesi.
+- Yerelde: tip denetimi geçti; birim 95 / 95 (Linux); oynatma denetimi geçti.
+- **053917c'nin CI'ı (50184280457): iki Windows'ta yeşil:** birim 121, motor 50, kesim 373 (oynatma: 90 kare, son kare 11,967 sn,
+  en büyük atlama 0,033 sn, 2,98-2,99 sn), pencere 70 (1b: yarıda kalan 2 resim geri dönünce yüklendi, boş yer 0; 7c: 2. iz 0 / 2000
+  kova, açılamayan dosyadan sonra 2000 / 2000), açılış tamam. Exe 31.354.880 bayt, SHA-256
+  `bab156da6cb735b900a32948f758073f763625ed3609e8838b6ca47c39195f54`: kullanıcıya verildi (18 Aralık 03:12) sürüm notuyla;
+  **main + 1.0.1 yayını onayı soruldu, yanıt bekleniyor (onaysız yapma).** Onay gelirse main'i surum-1.0.1'e ileri sar
+  (`git push origin surum-1.0.1:main`; main onun atası); yayını kullanıcı açar: etiket `v1.0.1`, hedef `main`, başlık "Relios Kırp 1.0.1".
 
 ## DEVİR (16 Aralık 2026, 21:20): yeni oturum önce bunu, sonra Relios-Ara'nın CLAUDE.md'sini oku
 **Yayın / main onayı hâlâ yok** (16:55'te soruldu, yanıt gelmedi; onaysız yapma). Kullanıcıya verilen son exe'ler: Kırp 45b7efc
