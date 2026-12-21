@@ -21,6 +21,126 @@ internal static class BirimDenetimleri
         Ciktilar(r);
         AyarDosyasi(r);
         JsonOkuma(r);
+        AyniPaketler(r);
+        KodekListesi(r);
+        ZamanKodlari(r);
+        KesimArgumanlari(r);
+    }
+
+    /// <summary>
+    /// Birbirinin aynısı paketler (sessiz ses, hiç değişmeyen görüntü): dizi aslında birden çok yerde bulunur; beklenen yerdeki seçilir.
+    /// Eskiden ilk bulunan yer alınıyor, doğru parça "zamanları uyuşmuyor" diye doğrulanamıyordu. Baytı ya da sırası farklı parça yine yakalanır.
+    /// </summary>
+    private static void AyniPaketler(Rapor r)
+    {
+        Paket P(long pts, string o) => new(pts, pts, true, o.PadRight(32, '0'));
+        var sessiz = Enumerable.Range(0, 12).Select(i => P(i * 1024L, "s")).ToList();
+        List<Paket> Parca(int n, string son = "s") => Enumerable.Range(0, n).Select(i => P(i * 1024L, i == n - 1 ? son : "s")).ToList();
+        Func<Paket, double?> Yer(long pts, long pay = 0) => x => Math.Abs(x.Pts - pts) <= pay ? Math.Abs(x.Pts - pts) : (double?)null;
+
+        r.Esit(Dogrulama.Karsilastir(Parca(3), sessiz, "ses").Sira, 0, "aynı paketler: beklenen yer verilmezse ilk bulunan yer (eski davranış)");
+        var (say, ilkPts, sira, yerler) = Dogrulama.Karsilastir(Parca(3), sessiz, "ses", yakinlik: Yer(5 * 1024));
+        r.Dogru(say == 3 && ilkPts == 5 * 1024 && sira == 5 && yerler.SequenceEqual(new[] { 5, 6, 7 }), "aynı paketler: beklenen yerdeki dizi seçiliyor (sıra " + sira + ")");
+        r.Esit(Dogrulama.Karsilastir(Parca(3), sessiz, "ses", yakinlik: Yer(5 * 1024 + 300, 1024)).Sira, 5, "aynı paketler: payın içindeki adaylardan en yakını seçiliyor");
+        r.Esit(Dogrulama.Karsilastir(Parca(3), sessiz, "ses", yakinlik: Yer(999_999)).Sira, 0, "aynı paketler: beklenen yerde aday yoksa ilk bulunan yer (zamanı sonra denetlenir)");
+        Hatali(r, () => Dogrulama.Karsilastir(Parca(3, "x"), sessiz, "ses", yakinlik: Yer(5 * 1024)), "aynı paketler: bir paketi değişmiş parça beklenen yer verilse de yakalanıyor");
+        Hatali(r, () => Dogrulama.Karsilastir(Parca(13), sessiz, "ses", yakinlik: Yer(0)), "aynı paketler: aslından uzun parça yakalanıyor");
+        // Sona kadar giden parça: aynı baytlar daha önce de var; sonda biten yer bulunmalı (eskiden ilk yere bakılıp "sona kadar gitmiyor" deniyordu).
+        r.Esit(Dogrulama.Karsilastir(Parca(4), sessiz, "ses", sonaKadar: true).Sira, 8, "aynı paketler: sona kadar giden parçanın yeri sonda bulunuyor");
+        var karisik = sessiz.Take(11).Concat(new[] { P(11 * 1024L, "z") }).ToList();
+        Hatali(r, () => Dogrulama.Karsilastir(Parca(4), karisik, "ses", sonaKadar: true), "aynı paketler: sona kadar gitmeyen parça yine yakalanıyor");
+
+        // Zaman denetimi, yer seçildikten sonra da her paketi denetler: yarım paket kaymış sessiz ses hiçbir yere oturmaz.
+        Video V()
+        {
+            var v = new Video { KapAdi = "mov,mp4,m4a,3gp,3g2,mj2", Tb = new ZamanTabani(1, 15360), IlkDamga = 0, SonDamga = 15360 * 10 };
+            v.Sesler.Add(new SesIzi { Kodek = "aac", Profil = "LC", Hz = 48000, Kanal = 2, Tb = new ZamanTabani(1, 48000) });
+            return v;
+        }
+
+        var kaynak = Enumerable.Range(0, 200).Select(i => P(-1024 + i * 1024L, "s")).ToList();
+        var plan = new KesimPlani { BasDamga = 30720, BitDamga = 46080, SureUs = 983_000, BitisUs = 1_000_000 };
+        List<Paket> Cikti(int ilk, int son, long kay = 0) => kaynak.GetRange(ilk, son - ilk + 1).Select(x => P(x.Pts - 96000 + kay, "s")).ToList();
+        void Dene(List<Paket> cs)
+        {
+            var tb = new ZamanTabani(1, 48000);
+            var beklenen = tb.Saniye(cs[0].Pts) + 2.0;
+            var (_, _, yer, _) = Dogrulama.Karsilastir(cs, kaynak, "ses (1. iz)", yakinlik: x => Math.Abs(tb.Saniye(x.Pts) - beklenen) <= 3e-5 ? Math.Abs(tb.Saniye(x.Pts) - beklenen) : (double?)null);
+            Dogrulama.SesiDenetle(V(), plan, 0, tb, cs, kaynak, yer, 2.0, 0, "ses (1. iz)");
+        }
+
+        Dene(Cikti(93, 141));
+        r.Dogru(true, "sessiz ses: doğru parça doğrulanıyor (paketleri birbirinin aynısı)");
+        Hatali(r, () => Dene(Cikti(93, 141, 512)), "sessiz ses: yarım paket kaymış ses yakalanıyor");
+        Hatali(r, () => Dene(Cikti(96, 141)), "sessiz ses: başı eksik ses yakalanıyor");
+        Hatali(r, () => Dene(Cikti(93, 130)), "sessiz ses: sonu eksik ses yakalanıyor");
+        Hatali(r, () => Dene(Cikti(93, 150)), "sessiz ses: parçanın sonundan sonra da süren ses yakalanıyor");
+    }
+
+    private static void KodekListesi(Rapor r)
+    {
+        const string Cikti = "Codecs:\n D..... = Decoding supported\n .E.... = Encoding supported\n -------\n ..V.L. cfhd                 GoPro CineForm HD\n" +
+                             " D.V.LS h264                 H.264 / AVC\r\n DEA.L. aac                  AAC (Advanced Audio Coding)\n ..A.L. apple_apac           Apple Positional Audio Codec\n" +
+                             " D.V.LS av1                  Alliance for Open Media AV1 (decoders: libdav1d)\n DEAI.S pcm_s16le            PCM signed 16-bit little-endian\n";
+        var l = Motor.CozulenKodekler(Cikti);
+        r.Dogru(l.SetEquals(new[] { "h264", "aac", "av1", "pcm_s16le" }), "motorun çözebildiği kodekler listeden okunuyor: " + string.Join(", ", l.OrderBy(x => x, StringComparer.Ordinal)));
+        r.Dogru(Motor.CozulenKodekler("").Count == 0 && Motor.CozulenKodekler("anlamsız\n D.V... x\n").Count == 0, "kodek listesi okunamazsa boş (o zaman her kodek çözülür sayılır)");
+        r.Dogru(Hatalar.Yazma("[out#0/matroska @ 0x55] Could not write header (incorrect codec parameters ?): Invalid argument") == "Bu videodaki bir iz bu dosya türüne kayıpsız yazılamıyor.",
+            "kabın saklayamadığı kodek: motorun İngilizce satırı yerine Türkçe açıklama");
+    }
+
+    private static void ZamanKodlari(Rapor r)
+    {
+        r.Esit(ZamanKoduHesabi.Ilerlet("01:00:00:00", 60, 25), "01:00:02:10", "zaman kodu: 25 kare/sn'de 60 kare ileri");
+        r.Esit(ZamanKoduHesabi.Ilerlet("23:59:59:24", 1, 25), "00:00:00:00", "zaman kodu: gün dönümü");
+        r.Esit(ZamanKoduHesabi.Ilerlet("00:00:00:00", 24 * 60 * 60 + 5, 23.976), "01:00:00:05", "zaman kodu: 23,976 kare/sn 24'lük sayılır");
+        r.Esit(ZamanKoduHesabi.Ilerlet("00:00:59;29", 1, 29.97), "00:01:00;02", "kare atlamalı zaman kodu: dakika başında 2 kare numarası atlanır");
+        r.Esit(ZamanKoduHesabi.Ilerlet("00:09:59;29", 1, 29.97), "00:10:00;00", "kare atlamalı zaman kodu: 10. dakikada atlanmaz");
+        r.Esit(ZamanKoduHesabi.Ilerlet("00:59:58;00", 90, 29.97), "01:00:01;00", "kare atlamalı zaman kodu: saat başı");
+        r.Esit(ZamanKoduHesabi.Ilerlet("00:00:00;00", 17982, 29.97), "00:10:00;00", "kare atlamalı zaman kodu: 10 dakika = 17982 kare");
+        r.Esit(ZamanKoduHesabi.Ilerlet("00:00:59;59", 1, 59.94), "00:01:00;04", "kare atlamalı zaman kodu: 59,94 kare/sn'de 4 kare numarası atlanır");
+        r.Esit(ZamanKoduHesabi.Ilerlet("10:20:30:12", 0, 30), "10:20:30:12", "zaman kodu: 0 kare ileri aynı kalır");
+        r.Dogru(ZamanKoduHesabi.Ilerlet("bozuk", 10, 25) is null && ZamanKoduHesabi.Ilerlet("01:00:00:30", 10, 25) is null && ZamanKoduHesabi.Ilerlet("01:00:00;00", 10, 25) is null &&
+                ZamanKoduHesabi.Ilerlet("01:00:00:00", 10, 0) is null && ZamanKoduHesabi.Ilerlet("01:60:00:00", 10, 25) is null,
+            "anlaşılamayan zaman kodu değiştirilmiyor");
+    }
+
+    /// <summary>Motorun komut satırı: parçanın bitişi, iz adları, zaman kodu, sıkıştırılmamış sesin yeniden yazılması.</summary>
+    private static void KesimArgumanlari(Rapor r)
+    {
+        string Sonraki(List<string> a, string ad) => a.IndexOf(ad) is >= 0 and var i && i + 1 < a.Count ? a[i + 1] : "";
+        var mov = new Video { Yol = "v.mov", KapAdi = "mov,mp4,m4a,3gp,3g2,mj2", Kodek = "h264", Tb = new ZamanTabani(1, 15360), IlkDamga = 0, SonDamga = 15360 * 20, KareHizi = 25, ZamanKodu = "01:00:00:00" };
+        mov.Sesler.Add(new SesIzi { Kodek = "aac", Hz = 48000, Kanal = 2, Tb = new ZamanTabani(1, 48000), TasinacakAd = "Masaüstü \"oyun\"\nsesi" });
+        mov.Sesler.Add(new SesIzi { Kodek = "aac", Hz = 48000, Kanal = 2, Tb = new ZamanTabani(1, 48000) });
+        var p = new KesimPlani
+        {
+            BasDamga = 15360 * 4, BitDamga = 15360 * 6, AnahtarDamga = 15360 * 3, GercekBas = 15360 * 4, GercekSon = 15360 * 6 - 614,
+            SeekUs = 3_000_000, OffsetUs = -1_000_000, SureUs = 1_980_000, BitisUs = 2_000_000, SesEsikUs = new long[] { -1_043_000, -1_043_000 }, SesSeekUs = 2_800_000, SesOffsetUs = -1_200_000,
+        };
+        var a = Kesim.Argumanlar(mov, p);
+        r.Esit(Sonraki(a, "-t"), "2.000000", "parça görünen son karenin bitişinde biter (ses oraya kadar sürer)");
+        r.Dogru(Sonraki(a, "-bsf:v").Contains("gte(dts*tb\\,1.980000)"), "görüntü kendi kesim yerinde bırakılır: " + Sonraki(a, "-bsf:v"));
+        r.Esit(Sonraki(a, "-metadata:s:a:0"), "title=Masaüstü \"oyun\" sesi", "MOV / MP4: ses izinin adı parçaya taşınır (satır sonu boşluk olur)");
+        r.Dogru(!a.Contains("-metadata:s:a:1"), "adı olmayan ize ad yazılmaz");
+        r.Esit(Sonraki(a, "-metadata:s:v:0"), "timecode=01:00:04:00", "zaman kodu parçanın ilk karesine göre yazılır");
+        p.SonaKadar = true;
+        var sona = Kesim.Argumanlar(mov, p);
+        r.Dogru(!sona.Contains("-t") && !Sonraki(sona, "-bsf:v").Contains("dts*tb"), "sona kadar giden parçada süre sınırı yok");
+
+        var vob = new Video { Yol = "v.vob", KapAdi = "mpeg", Kodek = "mpeg2video", Tb = new ZamanTabani(1, 90000), IlkDamga = 0, SonDamga = 90000 * 20, KareHizi = 25 };
+        vob.Sesler.Add(new SesIzi { Kodek = "pcm_dvd", OrnekBicimi = "s32", Hz = 48000, Kanal = 2, Tb = new ZamanTabani(1, 90000) });
+        vob.Sesler.Add(new SesIzi { Kodek = "ac3", Hz = 48000, Kanal = 2, Tb = new ZamanTabani(1, 90000) });
+        var pv = new KesimPlani { BasDamga = 90000 * 4, BitDamga = 90000 * 6, AnahtarDamga = 360000 - 28800, GercekBas = 360000 - 28800, SeekUs = 2_680_000, OffsetUs = -1_320_000, SureUs = 1_980_000, BitisUs = 2_000_000 };
+        var av = Kesim.Argumanlar(vob, pv);
+        r.Dogru(Sonraki(av, "-c:a:0") == "pcm_f32le" && Sonraki(av, "-filter:a:0") == "atrim=start=0.000000" && !av.Contains("-c:a:1"),
+            "DVD'nin sıkıştırılmamış sesi aynı örneklerle yeniden yazılır, öbür iz kopyalanır: " + Sonraki(av, "-c:a:0") + " " + Sonraki(av, "-filter:a:0"));
+        r.Dogru(Sonraki(av, "-t") == "2.320000" && Sonraki(av, "-itsoffset") == "-1.000000" && Sonraki(av, "-bsf:v").Contains("gte(dts*tb\\,2.300000)") && Sonraki(av, "-bsf:a:1").Contains("-0.001000"),
+            "ses yeniden yazılırken bütün zamanlar anahtar kare 0 olacak kadar kayar: -t " + Sonraki(av, "-t") + ", -itsoffset " + Sonraki(av, "-itsoffset"));
+        r.Esit(Kesim.PcmKodlayicisi("matroska", new SesIzi { Kodek = "pcm_dvd", OrnekBicimi = "s16" }), "pcm_s16le", "16 bit DVD sesi 16 bit yazılır");
+        r.Dogru(Kesim.PcmKodlayicisi("matroska", new SesIzi { Kodek = "pcm_s16le" }) is null && Kesim.PcmKodlayicisi("mpegts", new SesIzi { Kodek = "pcm_dvd" }) is null &&
+                Kesim.PcmKodlayicisi("avi", new SesIzi { Kodek = "pcm_s16le" }) == "pcm_s16le" && Kesim.PcmKodlayicisi("avi", new SesIzi { Kodek = "mp3" }) is null,
+            "sıkıştırılmamış ses yalnızca gereken yerde yeniden yazılır");
+        r.Dogru(Kesim.EtiketDegeri("  ") is null && Kesim.EtiketDegeri(null) is null && Kesim.EtiketDegeri(" Mikrofon\t") == "Mikrofon", "boş iz adı yazılmaz");
     }
 
 

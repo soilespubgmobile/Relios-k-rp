@@ -168,6 +168,7 @@ internal sealed partial class AnaPencere : Window
         // ---------- Sol: zaman çizelgesi ----------
         _cizelge = new ZamanCizelgesi();
         _cizelge.KonumIstendi += CizelgeKonumIstendi;
+        _cizelge.GorunumDegisti += () => _ = AnahtarlariOkuAsync(gecikmeli: true);
         _cizelge.ResimYukle = KucukResimAsync;
         var yakin = Parca.Yan(4,
             KucukSimgeDugmesi(Parca.SUzak, "Uzaklaştır (Ctrl + tekerlek)", () => _cizelge.Yakinlastir(1.6)),
@@ -428,16 +429,20 @@ internal sealed partial class AnaPencere : Window
 
         var kaydedilecek = Kaydedilecekler();
         _kaydetDugme.IsEnabled = var && kaydedilecek.Count > 0 && !_kaydediliyor;
+        var secimKaydi = kaydedilecek.Count == 1 && !_parcalar.Contains(kaydedilecek[0]);
+        var yeniden = !secimKaydi && kaydedilecek.Count > 0 && kaydedilecek.All(KayitYerinde); // hepsi kaydedilmiş: yeniden kaydedilir
         var kaydetMetni = kaydedilecek.Count switch
         {
             0 => "Kaydet",
-            1 => _parcalar.Count == 0 ? "Seçimi kaydet" : "Parçayı kaydet",
-            _ => kaydedilecek.Count.ToString(CultureInfo.InvariantCulture) + " parçayı kaydet",
+            1 => secimKaydi ? "Seçimi kaydet" : yeniden ? "Parçayı yeniden kaydet" : "Parçayı kaydet",
+            _ => kaydedilecek.Count.ToString(CultureInfo.InvariantCulture) + (yeniden ? " parçayı yeniden kaydet" : " parçayı kaydet"),
         };
         ((TextBlock)((StackPanel)_kaydetDugme.Content).Children[1]).Text = kaydetMetni;
         _kaydetDugme.ToolTip = kaydedilecek.Count == 0
             ? (var ? "Önce başlangıcı (I) ve bitişi (O) işaretle." : "Önce bir video aç.")
-            : "Kaydet (Ctrl + S)";
+            : yeniden
+                ? "Parçalar kaydedildi. Yeniden kaydedilirse yeni dosyalar yazılır; var olanların üzerine yazılmaz. (Ctrl + S)"
+                : "Kaydet (Ctrl + S)";
         _kaydetDugme.Visibility = _kaydediliyor ? Visibility.Collapsed : Visibility.Visible;
         _iptalDugme.Visibility = _kaydediliyor ? Visibility.Visible : Visibility.Collapsed;
 
@@ -472,7 +477,11 @@ internal sealed partial class AnaPencere : Window
         ParcaListesiniYaz();
     }
 
-    /// <summary>Kaydet'e basınca kaydedilecekler: eklenen parçalar; hiç parça yoksa seçim.</summary>
+    /// <summary>
+    /// Kaydet'e basınca kaydedilecekler. Kaydedilmemiş parça varsa yalnızca onlar: kaydedilip doğrulanmış, dosyası yerinde duran parça
+    /// yeniden kaydedilmez (eskiden yeni bir parça ekleyip Kaydet'e basınca önceki parçalar da ikinci kez kaydediliyordu). Parçaların
+    /// hepsi kaydedilmişse: yeni bir seçim varsa o, yoksa parçaların hepsi yeniden (düğmede "yeniden kaydet" yazar). Hiç parça yoksa seçim.
+    /// </summary>
     private List<KesimParcasi> Kaydedilecekler()
     {
         if (_v is null)
@@ -480,19 +489,29 @@ internal sealed partial class AnaPencere : Window
             return new List<KesimParcasi>();
         }
 
-        if (_parcalar.Count > 0)
+        var kalan = _parcalar.Where(p => !KayitYerinde(p)).ToList();
+        if (kalan.Count > 0)
         {
-            return _parcalar.ToList();
+            return kalan;
         }
 
-        if (_giris is null && _cikis is null)
+        if (_parcalar.Count < 99 && (_giris is not null || _cikis is not null))
         {
-            return new List<KesimParcasi>();
+            var p = new KesimParcasi { Bas = _giris ?? _v.IlkDamga, Bit = _cikis ?? _v.SonDamga };
+            if (p.Bit > p.Bas)
+            {
+                return new List<KesimParcasi> { p };
+            }
         }
 
-        var p = new KesimParcasi { Bas = _giris ?? _v.IlkDamga, Bit = _cikis ?? _v.SonDamga };
-        return p.Bit > p.Bas ? new List<KesimParcasi> { p } : new List<KesimParcasi>();
+        return _parcalar.ToList();
     }
+
+    /// <summary>Parça bu oturumda kaydedilip doğrulandı ve dosyası hâlâ yerinde.</summary>
+    private bool KayitYerinde(KesimParcasi p) => _kayitlar.TryGetValue(p, out var k) && k.Tamam && k.Yol is not null && File.Exists(k.Yol);
+
+    /// <summary>Eklenen parçaların hepsi kaydedilip doğrulandı (kapatırken ve yeni video açarken sorulmaz).</summary>
+    private bool HepsiKaydedildi => _parcalar.Count > 0 && _parcalar.All(p => _kayitlar.TryGetValue(p, out var k) && k.Tamam);
 
     private string? KayitKlasoru() =>
         !string.IsNullOrEmpty(_ayarlar.KayitYeri) ? _ayarlar.KayitYeri : (_v is null ? null : Path.GetDirectoryName(_v.Yol));
@@ -548,7 +567,7 @@ internal sealed partial class AnaPencere : Window
             IsEnabled = false;
             _kayitIptal?.Cancel();
         }
-        else if (_parcalar.Count > 0 && !_kaydedildi && !_kapanacak && !Ortam.Denetimde)
+        else if (_parcalar.Count > 0 && !HepsiKaydedildi && !_kapanacak && !Ortam.Denetimde)
         {
             if (!Kutu.Sor(this, "Parçalar kaydedilmedi", "İşaretlediğin parçalar henüz kaydedilmedi. Yine de kapatılsın mı?", "Kapat", "Vazgeç"))
             {

@@ -13,6 +13,8 @@ internal static class Motor
     private static readonly List<FileStream> AcikDosyalar = new();
     private static string? _ffmpeg;
     private static string? _ffprobe;
+    private static HashSet<string>? _cozulenler;
+    private static string? _cozulenlerKimin;
 
     public static string Ffmpeg => _ffmpeg ?? throw new MotorHatasi("Motor hazır değil.");
 
@@ -21,6 +23,65 @@ internal static class Motor
     public static bool Hazir => _ffmpeg is not null && _ffprobe is not null;
 
     public static string? Klasor { get; private set; }
+
+    /// <summary>
+    /// Motor bu kodeği çözebiliyor mu ("-codecs" listesinden; ilk soruşta bir kez okunur). Motorda her kodeğin çözücüsü yok (CineForm,
+    /// PNG, bazı kamera ve telefon ses biçimleri): öyle bir iz yine bayt bayt kopyalanır, ama çözülerek yapılan denetimler onda yapılamaz.
+    /// Liste okunamazsa "çözebiliyor" denir (denetim yapılır; çözemezse parça doğrulanmış sayılmaz).
+    /// </summary>
+    public static async Task<bool> CozebilirAsync(string kodek, CancellationToken iptal)
+    {
+        var ffmpeg = Ffmpeg;
+        HashSet<string>? liste;
+        lock (Kilit)
+        {
+            liste = _cozulenlerKimin == ffmpeg ? _cozulenler : null;
+        }
+
+        if (liste is null)
+        {
+            var r = await Surec.CalistirAsync(ffmpeg, new[] { "-hide_banner", "-codecs" }, iptal).ConfigureAwait(false);
+            iptal.ThrowIfCancellationRequested();
+            liste = r.Kod == 0 ? CozulenKodekler(r.Cikti) : new HashSet<string>(StringComparer.Ordinal);
+            if (liste.Count == 0)
+            {
+                Gunluk.Yaz("Motorun kodek listesi okunamadı.");
+                return true;
+            }
+
+            lock (Kilit)
+            {
+                _cozulenler = liste;
+                _cozulenlerKimin = ffmpeg;
+            }
+        }
+
+        return liste.Contains(kodek);
+    }
+
+    /// <summary>"-codecs" çıktısındaki, çözücüsü olan kodek adları (satır: " D.V.LS h264  açıklama"; ilk harf D ise çözülür).</summary>
+    internal static HashSet<string> CozulenKodekler(string cikti)
+    {
+        var l = new HashSet<string>(StringComparer.Ordinal);
+        var basladi = false;
+        foreach (var ham in (cikti ?? "").Split('\n'))
+        {
+            var s = ham.Trim();
+            if (!basladi)
+            {
+                basladi = s.StartsWith("---", StringComparison.Ordinal);
+                continue;
+            }
+
+            var p = s.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (p.Length >= 2 && p[0].Length == 6 && p[0][0] == 'D')
+            {
+                l.Add(p[1]);
+            }
+        }
+
+        return l;
+    }
 
     /// <summary>Yalnızca denetimler: motoru bırakır (dosyaların kilidi kalkar), sonraki Hazirla yeniden açar ve doğrular.</summary>
     internal static void Sifirla()
@@ -35,6 +96,8 @@ internal static class Motor
             AcikDosyalar.Clear();
             _ffmpeg = null;
             _ffprobe = null;
+            _cozulenler = null;
+            _cozulenlerKimin = null;
             Klasor = null;
         }
     }

@@ -111,3 +111,58 @@ internal static class Sure
         return Math.Max(1, (long)Math.Ceiling(bayt / 1024.0)).ToString(CultureInfo.InvariantCulture) + " KB";
     }
 }
+
+/// <summary>Zaman kodu ("SS:DD:SN:KK"; kare atlamalı kodda son ayraç ";") hesabı: parçanın ilk karesinin zaman kodu.</summary>
+internal static class ZamanKoduHesabi
+{
+    /// <summary>
+    /// Zaman kodunu <paramref name="kare"/> kare ilerletir (aynı yazımla). Kod anlaşılamıyorsa ya da kare hızı uygun değilse null
+    /// (o zaman dosyadaki kod olduğu gibi kalır). Kare atlamalı kod (29,97 / 59,94 kare/sn) her dakikanın başında 2 / 4 kare numarası
+    /// atlar (10'un katı dakikalar hariç).
+    /// </summary>
+    public static string? Ilerlet(string kod, long kare, double kareHizi)
+    {
+        var k = (kod ?? "").Trim();
+        if (k.Length < 11 || kare < 0 || !(kareHizi > 0.5) || kareHizi > 500)
+        {
+            return null;
+        }
+
+        var parca = k.Split(':', ';', '.');
+        if (parca.Length != 4 || parca.Any(x => x.Length < 2 || x.Length > 3 || !x.All(c => c >= '0' && c <= '9')))
+        {
+            return null;
+        }
+
+        var ayrac = k[k.Length - parca[3].Length - 1];
+        var atlamali = ayrac is ';' or '.';
+        var taban = (long)Math.Round(kareHizi);
+        long s = int.Parse(parca[0], CultureInfo.InvariantCulture), d = int.Parse(parca[1], CultureInfo.InvariantCulture),
+            sn = int.Parse(parca[2], CultureInfo.InvariantCulture), kk = int.Parse(parca[3], CultureInfo.InvariantCulture);
+        if (taban < 1 || d > 59 || sn > 59 || kk >= taban || (atlamali && taban is not (30 or 60)))
+        {
+            return null;
+        }
+
+        var atla = atlamali ? taban / 15 : 0; // 30'da 2, 60'ta 4
+        var dakika = s * 60 + d;
+        var sira = ((s * 60 + d) * 60 + sn) * taban + kk - atla * (dakika - dakika / 10);
+        var gun = 24 * 3600 * taban - atla * (24 * 60 - 24 * 6);
+        sira = (sira + kare) % gun;
+        if (atlamali)
+        {
+            var onDakika = taban * 600 - atla * 9;
+            var birDakika = taban * 60 - atla;
+            var onluk = sira / onDakika;
+            var kalan = sira % onDakika;
+            sira += atla * 9 * onluk + (kalan > atla ? atla * ((kalan - atla) / birDakika) : 0);
+        }
+
+        var yk = sira % taban;
+        var ysn = sira / taban % 60;
+        var yd = sira / (taban * 60) % 60;
+        var ys = sira / (taban * 3600) % 24;
+        string Iki(long x) => x.ToString("00", CultureInfo.InvariantCulture);
+        return Iki(ys) + ":" + Iki(yd) + ":" + Iki(ysn) + ayrac + yk.ToString(parca[3].Length == 3 ? "000" : "00", CultureInfo.InvariantCulture);
+    }
+}

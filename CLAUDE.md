@@ -16,6 +16,59 @@ Kullanıcıyla her zaman Türkçe konuş. Kısa ve doğrudan ol. Depo herkese a�
 - 16 Aralık 18:26: "hata var mı kapsamlı incele". 21:00: "devam". 21:11: "yeni Claude'a geçeceğiz, GitHub bağlı olacak, en son kaldığımız
   yerden devam edelim, her şeyi bilsin": aşağıdaki DEVİR (21:20) bu istekle yazıldı ve yüklendi.
 
+## DEVİR (22 Aralık 2026, 01:45): Kırp 1.0.2, dal `surum-1.0.2`; önce bunu, sonra aşağıdaki 18 Aralık'ı oku
+21 Aralık 00:48 kullanıcı: "kırpa da titizlikle incele kapsamlı bak". surum-1.0.1 (e6fced5) baştan sona okundu ve denendi: bozuk parça
+ya da veri kaybı yok; 11 kusur bulundu (8'i deneyle, 3'ü okuyarak), numaralı rapor verildi. 22 Aralık 00:56: **"Hepsini düzelt"**.
+Düzeltmeler 1.0.2 (sürüm kuralı); yeni dal `surum-1.0.2` (surum-1.0.1'den). **main'e ve yayına dokunulmadı; kullanıcı onaylamadan dokunma**
+(1.0.1'in main + yayın sorusu da hâlâ yanıtsız).
+
+**Bu commit: tip denetimi, Linux'ta birim 132 / 132 ve 49 deneme videosunda kesim 556 / 556 (`yerel/dene.sh`). Yeni denetimler eski kodda
+(e6fced5) düşüyor. GitHub sonucu GÖRÜLMEDİ; pencere denetimleri (5b, 7d, 7e) yalnızca tip denetiminden geçti.**
+1. **Sessiz ses izi (yanlış "Doğrulanamadı"):** sessiz izin paketleri birbirinin aynısıdır; doğrulama parçanın ilk paketini aslında
+   bulduğu İLK benzer yere hizalıyor, sonra "başında eksik / sonuna kadar gitmiyor" diyordu (OBS'de susturulmuş mikrofon izi). Şimdi
+   bütün benzeyen yerler toplanır, önce beklenen yerdeki (zamanı tutan) denenir (`Dogrulama.Karsilastir` + `yakinlik`, `Yakin`, `SesTol`);
+   duran görüntüde de aynısı. Bozuk parça yine yakalanır (denendi: bayt bozma, geç başlayan, erken biten, 10 ms kaymış ses).
+2. **Motorun çözemediği kodek (yanlış "Doğrulanamadı"):** CineForm, PNG, ADPCM, TTA gibi izler çözülemediği için "çözülürken hata" deniyordu.
+   `Motor.CozebilirAsync` (motorun `-codecs` listesi, bir kez okunur); çözülemeyen iz yalnızca paket paket karşılaştırılır, özet bunu söyler
+   ("Bu programın çözemediği iz çözülerek denetlenmedi (paketleri aslıyla aynı): …"; `DogrulamaSonucu.Cozulemeyen`, `GoruntuCozuldu`).
+   Çözülebilen izlerin çözme denetimi sürer. Bozuk ve yarım saniye kısa parça yakalanıyor.
+3. **Yeniden Kaydet eski parçaları ikinci kez kaydediyordu.** Seçim (kullanıcıya rapor edildi): kayıttan sonra liste durur; Kaydet yalnızca
+   kaydedilmemiş (ya da kaydedilememiş) parçaları kaydeder; hepsi kaydedilmişse ve yeni seçim varsa yalnızca seçimi ("Seçimi kaydet");
+   hepsi kaydedilmiş ve seçim yoksa düğme "N parçayı yeniden kaydet" olur (yeni dosyalar; üzerine yazılmaz). Dosyası silinmiş parça
+   kaydedilmemiş sayılır. Dosya adındaki numara sabit: sonradan eklenen sıradaki numarayı alır (`_parcaNo`, `Kaydedilecekler`,
+   `KayitYerinde`, `HepsiKaydedildi`; `_kaydedildi` kalktı).
+4. **Ses son kareden yarım ile 2,5 kare önce bitiyordu** (`-t` çözme sırasındaki yerde kesiyordu). Şimdi görüntü paketleri kendi yerinde
+   süzgeçle kesilir (`Sonlu`), ses ve altyazı parçada görünen son karenin bitişine kadar alınır (`KesimPlani.BitisUs`); ses en çok bir
+   paket (AAC'de ~21 ms) uzun olabilir, kısa olamaz. Doğrulama sesin parçanın sonundan sonra sürmediğini de denetler.
+5. **Kareler arasında 20 sn'den uzun boşluk** (değişken kare hızı): ileri kare tuşu boşluğun başında ilerlemiyor, O bitişi videonun sonuna
+   koyuyordu. `KareDizini.SonrakiAsync` / `OncekiAsync` / `KareAsync` aranan yöne doğru okuyarak bulur.
+6. **Anahtar kare çizgileri:** 200 sn'den uzun videoda yakınlaştırınca çizgiler yalnızca imlecin gezdiği yerde çıkıyordu. Görünen aralık
+   değişince o aralık okunur (`ZamanCizelgesi.GorunumDegisti`, `AnahtarlariOkuAsync(gecikmeli)`, 200 ms bekleyerek).
+7. **MOV / MP4'te iz adları** (OBS'nin "Masaüstü", "Mikrofon" adları) parçada kayboluyordu: motor adı `name` diye okur, `title` diye yazar.
+   Adlar başlık olarak verilir (`TasinacakAd`, `Kesim.EtiketDegeri`).
+8. **Zaman kodu** her parçada videonun başındakiyle başlıyordu. Parçanın ilk karesinin zaman kodu yazılır
+   (`ZamanKoduHesabi.Ilerlet`; kare atlamalı 29,97 / 59,94 dahil; çözülemeyen zaman koduna dokunulmaz).
+9. **IDR'siz (içi yenilenen) H.264 / HEVC, MOV / MP4:** "anahtar" görünen kare kurtarma noktasıdır; işaretlenen kare ondan sonraki
+   yenilenme aralığındaysa parça "Başlangıç işareti işaretlenen kareyi göstermiyor" diye doğrulanamıyordu. Tam o kareden başlatmak
+   yeniden kodlamadan olmaz (dosyada gidilebilen kare o noktadır; oynatıcı hep oradan çözer). Yapılan: anahtar kareden çözmeye başlanıp
+   gösterilen ilk kareye bakılır (`Inceleme.IlkGosterilenAsync`); işaretlenenden sonraysa parça o anahtar kareden hemen önceki kareden
+   başlatılır, bir önceki anahtar kareden çözülerek (`Kesim.GosterilenBaslangicAsync`, `KesimPlani.IstenenBas`): işaretlenenden biraz
+   önce ama doğru görüntüyle, doğrulanarak. Sonuçta "Başlangıç: işaretlenenden biraz önce (…)" yazar. Olağan videoda hiçbir şey değişmez
+   (plan başına bir kısa ölçüm eklenir).
+10. **PCM sesli DVD (VOB) hiç kesilemiyordu** (MKV `pcm_dvd`yi saklayamaz). Ses çözülüp aynı örneklerle yazılır: 16 bit `pcm_s16le`,
+    20 / 24 bit `pcm_f32le` (`Kesim.PcmKodlayicisi`; doğrulama örnekleri birebir karşılaştırır). **Bu sırada bulunan ayrı hata:** AVI +
+    sıkıştırılmamış seste başlangıç anahtar kare değilse motor, yeniden yazılan sesin 0'dan önceki kısmını atıyor, ses işaretlenen kareden
+    başlıyordu (parça doğrulanamazdı). Ses yeniden yazılırken bütün zamanlar anahtar kare 0 olacak kadar kaydırılır (`kay`).
+11. **README:** hangi kabın olduğu gibi kaldığı, hangisinin MKV'ye yazıldığı cümlesi koda uyduruldu; yeni davranışlar eklendi.
+- **Denetimler:** `deneme/uret.sh` 16 yeni video (49): `za`-`zj`, `q6`, `ek_` (çözülemeyen kodekler; genel döngüye girmez).
+  `KesimDenetimleri.EkDurumlarAsync`; her kesimde bağımsız ses denetimi artık son karenin bitişine göre (kısa: hz/200, sona kadar
+  parçada hz/20). Birimde `AyniPaketler`, `KodekListesi`, `ZamanKodlari`, `KesimArgumanlari`. Pencerede 5b (yeniden kaydet), 7d (kare
+  boşluğu), 7e (uzun videoda çizgiler); ekran görüntüleri `05b-yeniden`, `08-uzun-yakin`.
+- **Sınanamayan:** pencere değişiklikleri yerelde çalıştırılamaz (yalnızca GitHub'da). Gerçek OBS / iPhone / kamera kayıtları ve
+  kullanıcının bilgisayarı denenmedi (deneme videoları üretilmiş). CapCut'ın parçaları nasıl açtığı denenmedi.
+- Bilinen, değişmedi: AC-3 gibi kodeklerde sesi dosyanın sonuna varan parçada bağımsız ölçüm son örnekte ~0,009 fark gösterir (ölçümün
+  kendisinden; paketler bayt bayt aynı; deneme videolarında yok).
+
 ## DEVİR (18 Aralık 2026, 02:40): Kırp 1.0.1, dal `surum-1.0.1`; önce bunu, sonra aşağıdaki 21:20'yi oku
 01:32 kullanıcı: "titizlikle incele hata var mı"; hangisi diye sorulunca "İkisi de" (önce Kırp, sonra Ara). Kırp'ın bütün kodu satır
 satır okundu. Düzeltmeler 1.0.1 (sürüm kuralı); yeni dal `surum-1.0.1` (surum-1.0.0'dan; main, bda3c1f, onun atası, fark yalnızca not).

@@ -27,8 +27,8 @@ internal sealed class ParcaKaydi
 internal sealed partial class AnaPencere
 {
     private readonly Dictionary<KesimParcasi, ParcaKaydi> _kayitlar = new();
+    private readonly Dictionary<KesimParcasi, int> _parcaNo = new();
     private bool _kaydediliyor;
-    private bool _kaydedildi;
     private CancellationTokenSource? _kayitIptal;
     private bool _kapanacak;
     private bool _kapandi;
@@ -40,6 +40,9 @@ internal sealed partial class AnaPencere
     internal IReadOnlyDictionary<KesimParcasi, ParcaKaydi> Kayitlar => _kayitlar;
 
     internal string DurumMetni => _durumYazi.Text;
+
+    /// <summary>Denetimler için: Kaydet düğmesinde yazan.</summary>
+    internal string KaydetMetni => ((TextBlock)((StackPanel)_kaydetDugme.Content).Children[1]).Text;
 
     internal async Task<bool> KaydetAsync()
     {
@@ -109,20 +112,56 @@ internal sealed partial class AnaPencere
             klasor = secilen;
         }
 
-        // Yalnızca seçim kaydediliyorsa o da listeye parça olarak girer (durumu görünsün).
-        if (_parcalar.Count == 0)
+        // Klasör sorulurken durum değişmiş olabilir: kaydedilecekler yeniden belirlenir.
+        liste = Kaydedilecekler();
+        if (liste.Count == 0)
+        {
+            return false;
+        }
+
+        // Seçim kaydediliyorsa o da listeye parça olarak girer (durumu görünsün).
+        if (liste.Count == 1 && !_parcalar.Contains(liste[0]))
         {
             _parcalar.Add(liste[0]);
+            _parcalar.Sort((a, b) => a.Bas.CompareTo(b.Bas));
             _giris = null;
             _cikis = null;
             ParcalariCizelgeye();
         }
 
-        liste = _parcalar.ToList();
+        // Dosya adındaki numara: parçaların hepsi kaydedilirken listedeki sıra (1, 2, 3…). Yalnızca sonradan eklenen (ya da kaydedilememiş)
+        // parça kaydedilirken öncekilerin numarası değişmez; yeni parça sıradaki numarayı alır (ilk iki parçadan sonra eklenen: 3).
+        var tumu = _parcalar.ToList();
+        foreach (var eski in _parcaNo.Keys.Where(x => !tumu.Contains(x)).ToList())
+        {
+            _parcaNo.Remove(eski);
+        }
+
+        if (liste.Count == tumu.Count)
+        {
+            for (var i = 0; i < tumu.Count; i++)
+            {
+                _parcaNo[tumu[i]] = i + 1;
+            }
+        }
+        else
+        {
+            var sonNo = _parcaNo.Count > 0 ? _parcaNo.Values.Max() : 0;
+            foreach (var p in liste.Where(x => !_parcaNo.ContainsKey(x)))
+            {
+                _parcaNo[p] = ++sonNo;
+            }
+        }
+
+        var enBuyukNo = Math.Max(tumu.Count, _parcaNo.Values.Max());
         var cts = new CancellationTokenSource();
         _kayitIptal = cts;
         _kaydediliyor = true;
-        _kayitlar.Clear();
+        foreach (var eski in _kayitlar.Keys.Where(x => !tumu.Contains(x)).ToList())
+        {
+            _kayitlar.Remove(eski);
+        }
+
         foreach (var p in liste)
         {
             _kayitlar[p] = new ParcaKaydi { Metin = "Sırada", Renk = "Yazi3" };
@@ -165,7 +204,7 @@ internal sealed partial class AnaPencere
                         throw new VideoHatasi("Diskte yer yok: yaklaşık " + Sure.Boyut(gerekli) + " gerekiyor, " + Sure.Boyut(bos.Value) + " boş.");
                     }
 
-                    var hedef = Cikti.Ad(v, klasor, i + 1, liste.Count);
+                    var hedef = Cikti.Ad(v, klasor, _parcaNo[p], enBuyukNo);
                     k.Metin = "Kesiliyor";
                     k.Oran = 0;
                     ParcaListesiniYaz();
@@ -203,8 +242,10 @@ internal sealed partial class AnaPencere
                             ? "\nSonda " + plan.SondaFazla.ToString(CultureInfo.InvariantCulture) + " kare fazla (kayıpsız kesimin gereği; boşluk olmasın diye)."
                             : "") + (!v.TamBaslangic && plan.GercekBas != plan.BasDamga
                             ? "\nBaşlangıç: işaretlenenin hemen önceki anahtar karesi (" + Sure.Yaz(v.Saniye(plan.GercekBas)) + ")."
+                            : "") + (plan.IstenenBas is not null
+                            ? "\nBaşlangıç: işaretlenenden biraz önce (" + Sure.Yaz(v.Saniye(plan.BasDamga)) + "); bu videoda görüntü ancak oradan düzgün başlıyor."
                             : "");
-                        Gunluk.Yaz("Parça " + (i + 1).ToString(CultureInfo.InvariantCulture) + " tamam: " + sonuc.Yol + " (" + d.Ozet + ")");
+                        Gunluk.Yaz("Parça " + _parcaNo[p].ToString(CultureInfo.InvariantCulture) + " tamam: " + sonuc.Yol + " (" + d.Ozet + ")");
                     }
                     else
                     {
@@ -214,7 +255,7 @@ internal sealed partial class AnaPencere
                         k.Renk = "Fark";
                         k.Metin = "Doğrulanamadı";
                         k.Ayrinti = d.Ozet + "\nDosya silinmedi: " + Path.GetFileName(sakla);
-                        Gunluk.Yaz("Parça " + (i + 1).ToString(CultureInfo.InvariantCulture) + " doğrulanamadı: " + d.Ozet);
+                        Gunluk.Yaz("Parça " + _parcaNo[p].ToString(CultureInfo.InvariantCulture) + " doğrulanamadı: " + d.Ozet);
                     }
                 }
                 catch (OperationCanceledException)
@@ -250,7 +291,7 @@ internal sealed partial class AnaPencere
                         dogrulanmamis = null;
                     }
 
-                    Gunluk.Yaz("Parça " + (i + 1).ToString(CultureInfo.InvariantCulture) + " kaydedilemedi: " + ex.GetType().Name + ": " + ex.Message);
+                    Gunluk.Yaz("Parça " + _parcaNo[p].ToString(CultureInfo.InvariantCulture) + " kaydedilemedi: " + ex.GetType().Name + ": " + ex.Message);
                 }
 
                 ParcaListesiniYaz();
@@ -263,7 +304,6 @@ internal sealed partial class AnaPencere
         }
 
         durdu |= cts.IsCancellationRequested;
-        _kaydedildi = hata == 0 && !durdu;
         string metin;
         string renk;
         if (durdu)

@@ -4,9 +4,13 @@ Videodan istediğin parçaları **kayıpsız** kesip ayrı dosyalar olarak kayde
 
 - Görüntü ve ses **yeniden kodlanmaz**: kaydedilen parçalar aslıyla bayt bayt aynıdır, kalite kaybı olmaz, saniyeler sürer.
 - Her parça kaydedildikten sonra **doğrulanır**: görüntü ve ses paketleri aslıyla karşılaştırılır, ilk ve son kare denetlenir.
+  Programın çözemediği bir kodekte (ör. CineForm) parça yine kesilir ve paketleri doğrulanır; yalnızca önizleme ve çözerek
+  yapılan denetim olmaz (sonuçta yazılır).
 - MOV / MP4'te parça tam işaretlenen karede başlar. MKV, WebM, TS ve AVI'de, işaretlenenin hemen önceki anahtar karesinden başlar
-  (bu biçimlerde kayıpsız kesimin gereği).
-- Bütün ses izleri, altyazılar ve bölüm işaretleri olduğu gibi kalır; çıktı kaynakla aynı biçimdedir.
+  (bu biçimlerde kayıpsız kesimin gereği). Ses, parçada görünen son karenin bitişine kadar sürer.
+- Bütün ses izleri (adlarıyla), altyazılar ve bölüm işaretleri olduğu gibi kalır.
+- Çıktı kaynakla aynı biçimdedir: MOV, MP4, MKV, WebM, TS ve AVI kendi biçiminde kalır. Başka biçimler (FLV, WMV, MPG / VOB, MXF,
+  OGV…) kayıpsız yazılabilen MKV'ye kaydedilir. AVI'de ve DVD'de (VOB) sıkıştırılmamış ses aynı örneklerle yeniden yazılır.
 - Önizleme sesli oynatılır; kare kare ilerlenir (← →), anahtar kareler arasında gezilir (Shift + ← →).
 
 ## Kullanım
@@ -15,7 +19,7 @@ Videodan istediğin parçaları **kayıpsız** kesip ayrı dosyalar olarak kayde
 2. Başlangıç karesine git, **Başlangıç** (I); bitiş karesine git, **Bitiş** (O). Bitiş karesi parçaya dahildir.
 3. **Parça ekle** (Enter). İstediğin kadar parça ekleyebilirsin; her biri ayrı dosya olur.
 4. **Kaydet** (Ctrl + S). Parçalar varsayılan olarak videonun yanına `ad_kırp1.mov`, `ad_kırp2.mov` … adıyla kaydedilir;
-   var olan dosyanın üzerine yazılmaz.
+   var olan dosyanın üzerine yazılmaz. Kaydettikten sonra yeni parça eklersen Kaydet yalnızca yenisini kaydeder.
 
 ## Teknik
 
@@ -29,8 +33,9 @@ Videodan istediğin parçaları **kayıpsız** kesip ayrı dosyalar olarak kayde
 ## Denetimler (GitHub Actions)
 
 `relios-kirp.yml`: hızlı derleme + birim; motorun derlenmesi (önbellekli); Windows 11 ve Windows 10 benzeri makinelerde birim,
-motor, kesim (26 deneme videosu: H.264 B-kareli, HEVC açık GOP, AV1, VP9, ProRes, MPEG-TS, MKV + Opus, değişken kare hızı,
-çok ses izi, döndürülmüş video, AVI, FLV, MPEG-2, parçalı MP4, geç başlayan ses … her birinde baştan, ortadan, sondan, tam anahtar
+motor, kesim (49 deneme videosu: H.264 B-kareli, HEVC açık GOP, AV1, VP9, ProRes, MPEG-TS, MKV + Opus, değişken kare hızı,
+çok ses izi, döndürülmüş video, AVI, FLV, MPEG-2, parçalı MP4, geç başlayan ses, sessiz ses izi, kareler arasında uzun boşluk,
+zaman kodu, içi yenilenen H.264, DVD sesi, programın çözemediği kodekler … her birinde baştan, ortadan, sondan, tam anahtar
 kareden ve rastgele parçalar; programın kendi doğrulaması, ayrıca çözülen karelerin ve MOV / MP4'te bütün ses izlerinin her
 örneğinin bağımsız karşılaştırması) ve gerçek pencereyle uçtan uca denetim (ekran görüntüleriyle).
 

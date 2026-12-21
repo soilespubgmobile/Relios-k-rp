@@ -68,6 +68,36 @@ $F -f lavfi -i "$(V 640x360 30 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v lib
 # makinede aynı dosya çıksın.
 $F -f lavfi -i "$(V 640x360 25 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v mpeg2video -threads 5 -q:v 4 -bf 2 -g 15 -pix_fmt yuv420p -c:a mp2 -b:a 192k y_mpeg2.mpg
 $F -f lavfi -i "$(V 640x360 30 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a pcm_s16le z_pcm.mkv
+# ---- 1.0.2: incelemede bulunan kusurların denemeleri ----
+S(){ echo "anullsrc=r=48000:cl=stereo:d=$1"; }
+# Sessiz ses izi: paketleri birbirinin aynısıdır (AAC'de birkaç bayt). Doğrulama, paketin aslındaki ilk benzeyen yerini değil beklenen
+# yerini bulmalı (eskiden doğru parça "doğrulanamadı" çıkıyordu). OBS gibi: birinci iz sesli, ikincisi susturulmuş, adları var.
+$F -f lavfi -i "$(V 640x360 30 16)" -f lavfi -i "$(S 16)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 128k za_sessiz_ses.mp4
+$F -f lavfi -i "$(V 640x360 30 16)" -f lavfi -i "$(S 16)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a libopus -b:a 96k zb_sessiz_opus.mkv
+$F -f lavfi -i "$(V 640x360 60 16)" -f lavfi -i "$(A 16)" -f lavfi -i "$(S 16)" -map 0 -map 1 -map 2 -c:v libx264 -preset veryfast -bf 2 -g 120 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 160k -metadata:s:a:0 title=Masaustu -metadata:s:a:1 title=Mikrofon zc_obs_sessiz_iz.mov
+# Hiç değişmeyen görüntü: görüntü paketleri de yinelenir.
+$F -f lavfi -i "smptebars=s=640x360:r=30:d=16" -f lavfi -i "$(A 16)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 128k zd_duran_goruntu.mp4
+# Kareler arasında 25 sn boşluk (değişken kare hızı; duran ekran kaydı): ileri kare ve bitiş işareti boşluğun ötesindeki kareyi bulmalı.
+$F -f lavfi -i "$(V 640x360 30 40)" -f lavfi -i "$(A 40)" -map 0 -map 1 -vf "select='lt(t,5)+gte(t,30)'" -fps_mode vfr -c:v libx264 -preset veryfast -bf 0 -g 60 -pix_fmt yuv420p -c:a aac -b:a 128k ze_kare_boslugu.mp4
+# Zaman kodu izi (kamera ve kurgu kayıtları): parçanın zaman kodu parçanın ilk karesininki olmalı. İkincisi kare atlamalı (29,97).
+$F -f lavfi -i "$(V 640x360 25 12)" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 50 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 128k -timecode 01:00:00:00 zf_zaman_kodu.mov
+$F -f lavfi -i "testsrc2=s=640x360:r=30000/1001:d=12" -f lavfi -i "$(A 12)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 0 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 128k -timecode "00:59:58;00" zg_zaman_kodu_atlamali.mov
+# İçi yenilenen H.264 (IDR yalnızca başta; "anahtar" görünen kareler kurtarma noktası): parça, işaretlenen karenin gösterildiği bir
+# kurtarma noktasından başlamalı.
+$F -f lavfi -i "$(V 640x360 30 16)" -f lavfi -i "$(A 16)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 0 -g 60 -x264-params intra-refresh=1 -pix_fmt yuv420p -c:a aac -b:a 128k zh_ic_yenileme.mp4
+# DVD (VOB) + sıkıştırılmamış ses: MKV'ye olduğu gibi konamaz; aynı örneklerle yazılır (16 bit ve 24 bit).
+$F -f lavfi -i "$(V 720x576 25 10)" -f lavfi -i "$(A 10)" -map 0 -map 1 -c:v mpeg2video -q:v 5 -bf 2 -g 15 -pix_fmt yuv420p -c:a pcm_dvd -sample_fmt s16 -ac 2 -f vob zi_dvd_pcm16.vob
+$F -f lavfi -i "$(V 720x576 25 10)" -f lavfi -i "$(A 10)" -map 0 -map 1 -c:v mpeg2video -q:v 5 -bf 2 -g 15 -pix_fmt yuv420p -c:a pcm_dvd -sample_fmt s32 -f vob zi2_dvd_pcm24.vob
+# AVI: kareler arası kodlanmış görüntü (anahtar kare 2 sn'de bir) + sıkıştırılmamış ses. Parça anahtar kareden başlar; ses de tam oradan
+# başlamalı (eskiden işaretlenen kareden başlıyor, parça doğrulanamıyordu; denemelerdeki öbür AVI'nin her karesi anahtar).
+$F -f lavfi -i "$(V 640x360 30 10)" -f lavfi -i "$(A 10)" -map 0 -map 1 -c:v mpeg4 -q:v 5 -bf 0 -g 60 -c:a pcm_s16le q6_avi_mpeg4_pcm.avi
+# Uzun video (260 sn, küçük): zaman çizelgesinde yakınlaştırınca imlecin gezmediği yerde de anahtar kare çizgileri çıkmalı.
+$F -f lavfi -i "testsrc2=s=320x180:r=10:d=260" -f lavfi -i "sine=f=330:r=48000:d=260,volume=0.4" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 50 -keyint_min 50 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 64k zj_uzun.mp4
+# Motorda çözücüsü olmayan kodekler ("ek_": genel döngüye girmez, kendi denetimi var): kesilip paketleri doğrulanmalı, önizleme olmaz.
+$F -f lavfi -i "$(V 640x360 30 6)" -f lavfi -i "$(A 6)" -map 0 -map 1 -c:v cfhd -pix_fmt yuv422p10le -c:a aac -b:a 128k ek_cineform.mov
+$F -f lavfi -i "$(V 320x180 30 6)" -f lavfi -i "$(A 6)" -map 0 -map 1 -c:v png -pix_fmt rgb24 -c:a pcm_s16le ek_png.mov
+$F -f lavfi -i "$(V 640x360 30 8)" -f lavfi -i "$(A 8)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a adpcm_ima_qt ek_adpcm.mov
+$F -f lavfi -i "$(V 640x360 30 8)" -f lavfi -i "$(A 8)" -map 0 -map 1 -c:v libx264 -preset veryfast -bf 2 -g 60 -sc_threshold 0 -pix_fmt yuv420p -c:a tta ek_tta.mkv
 printf 'bu bir video değil\n' > r_bozuk.mp4
 rm -f bolumler.txt
 ls -la

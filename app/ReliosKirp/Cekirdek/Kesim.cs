@@ -12,6 +12,12 @@ internal sealed class KesimPlani
     /// <summary>Kopyalamanın başladığı anahtar kare (başlangıçtan önce ya da aynı).</summary>
     public long AnahtarDamga { get; set; }
 
+    /// <summary>
+    /// Kullanıcının işaretlediği başlangıç, parça ondan önce başlatıldıysa (içi yenilenen, IDR'siz video: işaretlenen kare ancak daha
+    /// önceki bir yerden başlanınca düzgün gösterilir; <see cref="BasDamga"/> o yerdir); değilse null.
+    /// </summary>
+    public long? IstenenBas { get; set; }
+
     public long SeekUs { get; set; }
 
     public long OffsetUs { get; set; }
@@ -28,8 +34,18 @@ internal sealed class KesimPlani
     /// <summary>Her ses izi için çıktının zamanıyla (işaretlenen kare 0) bundan önceki paketler alınmaz (mikrosaniye). Boşsa ses ayrıca okunmaz.</summary>
     public long[] SesEsikUs { get; set; } = Array.Empty<long>();
 
-    /// <summary>Süre sınırı (mikrosaniye); null ise videonun sonuna kadar.</summary>
+    /// <summary>
+    /// Görüntünün kesildiği yer (mikrosaniye, çıktının zamanıyla: işaretlenen kare 0; çözme sırasındaki temiz noktanın ortası);
+    /// null ise videonun sonuna kadar.
+    /// </summary>
     public long? SureUs { get; set; }
+
+    /// <summary>
+    /// Parçanın bittiği yer (aynı zamanla): parçada görünen son karenin bitişi. Ses ve altyazı buraya kadar alınır. Eskiden onlar da
+    /// görüntünün kesildiği yerde (<see cref="SureUs"/>) kesiliyordu: çözme sırası gösterim sırasından önde gittiği için ses, son
+    /// kareden yarım ile 2,5 kare önce bitiyordu. Null ise videonun sonuna kadar.
+    /// </summary>
+    public long? BitisUs { get; set; }
 
     /// <summary>Çıktıda görünen ilk karenin damgası: başlangıç işareti olan kapta işaretlenen kare, öbürlerinde anahtar kare.</summary>
     public long GercekBas { get; set; }
@@ -97,6 +113,18 @@ internal static class Kesim
         }
 
         p.AnahtarDamga = anahtar ?? v.IlkDamga;
+        if (v.TamBaslangic && v.Kodek is "h264" or "hevc")
+        {
+            var (gBas, gAnahtar) = await GosterilenBaslangicAsync(v, p.AnahtarDamga, bas, iptal).ConfigureAwait(false);
+            if (gBas != bas)
+            {
+                p.IstenenBas = bas;
+                bas = gBas;
+                p.BasDamga = gBas;
+            }
+
+            p.AnahtarDamga = gAnahtar;
+        }
 
         // 2) Temiz bitiş.
         if (bit >= v.SonDamga)
@@ -131,6 +159,10 @@ internal static class Kesim
                     p.SondaFazla = l.Take(sira).Count(x => x.Pts >= bit);
                     var ortaUs = OrtaMikro(v.Tb, l[sira - 1].Dts, l[sira].Dts);
                     p.SureUs = ortaUs - v.Tb.MikroAsagi(bas);
+                    // Parçada görünen son karenin bitişi: dışarıda kalan ilk karenin gösterim zamanı (B-kareli AVI'de çözücünün
+                    // gecikmesi kadar sonra: orada kareler o kadar geç gösterilir).
+                    var sonrakiKare = Math.Max(sonPts + 1, l.Skip(sira).Min(x => x.Pts)) + v.GosterimKaymasi;
+                    p.BitisUs = Math.Max(p.SureUs.Value, v.Tb.MikroAsagi(sonrakiKare) - v.Tb.MikroAsagi(bas));
                     bulundu = true;
                     break;
                 }
@@ -173,6 +205,57 @@ internal static class Kesim
         }
 
         return p;
+    }
+
+    /// <summary>
+    /// İçi yenilenen (IDR'siz) H.264 / HEVC kaydı: "anahtar" görünen kare bir kurtarma noktasıdır; çözmeye oradan başlanınca görüntü
+    /// ancak onlarca kare sonra düzelir ve oynatıcı (motor) o ana kadarki kareleri göstermez. İşaretlenen kare o aralıktaysa parça
+    /// tam o kareden başlatılamaz: dosyada o "anahtar" kare konuma gidilebilen kare diye yazılıdır, oynatıcı çözmeye hep oradan başlar
+    /// (eskiden böyle parça "Başlangıç işareti işaretlenen kareyi göstermiyor" diye doğrulanamıyordu). Aslında anahtar kareden
+    /// çözmeye başlanıp gösterilen ilk kareye bakılır; işaretlenen kareden sonraysa parça, o anahtar kareden hemen önceki kareden
+    /// (bir önceki anahtar kareden çözülerek düzgün gösterilen son kare) başlatılır: işaretlenenden biraz önce, ama doğru görüntüyle.
+    /// Hiçbir kare yeniden kodlanmaz. Olağan videoda gösterilen ilk kare anahtar karenin kendisidir: hiçbir şey değişmez.
+    /// Dönen: (parçanın başlayacağı kare, kopyalamanın başlayacağı anahtar kare).
+    /// </summary>
+    private static async Task<(long Bas, long Anahtar)> GosterilenBaslangicAsync(Video v, long anahtar, long bas, CancellationToken iptal)
+    {
+        var yarim = v.Tb.Saniye(1) / 2;
+        var k = anahtar;
+        var b = bas;
+        for (var deneme = 0; deneme < 4; deneme++)
+        {
+            // Başa çok yakın konuma gidilmez, dosya baştan okunur (bkz. Argumanlar): ilk kare zaten gösterilir.
+            if (Math.Max(0, v.Tb.MikroAsagi(k) - v.BaslangicUs) < 500_000)
+            {
+                return (b, k);
+            }
+
+            var ilk = await Inceleme.IlkGosterilenAsync(v, k, iptal).ConfigureAwait(false);
+            if (ilk is null)
+            {
+                break; // ölçülemedi: eskisi gibi (parçayı doğrulama denetler)
+            }
+
+            if (ilk.Value <= v.Tb.Saniye(b) + yarim)
+            {
+                return (b, k);
+            }
+
+            // k'den başlanınca b gösterilmiyor: k'den hemen önceki kare, bir önceki anahtar kareden çözülerek.
+            var ks = v.Saniye(k);
+            var l = await Inceleme.PaketlerAsync(v, Math.Max(0, ks - 65), ks + 0.5, iptal).ConfigureAwait(false);
+            var onceki = l.Where(x => x.Pts < k).Select(x => x.Pts).ToList();
+            var oncekiAnahtar = l.Where(x => x.Anahtar && x.Pts < k).Select(x => x.Pts).ToList();
+            if (onceki.Count == 0 || oncekiAnahtar.Count == 0)
+            {
+                break;
+            }
+
+            b = onceki.Max();
+            k = oncekiAnahtar.Max();
+        }
+
+        return (bas, anahtar);
     }
 
     /// <summary>
@@ -249,7 +332,14 @@ internal static class Kesim
             arg.AddRange(new[] { "-ss", Arguman.Mikro(konum) });
         }
 
-        arg.AddRange(new[] { "-itsoffset", Arguman.Mikro(p.OffsetUs - p.SeekUs + konum), "-i", v.Yol });
+        // Anahtar karenin çıktıdaki zamanı (işaretlenen kare 0: sıfır ya da eksi). Bir ses izi çözülüp yeniden yazılıyorsa (AVI'de ve DVD'de
+        // sıkıştırılmamış ses) bütün zamanlar anahtar kare 0 olacak kadar ileri alınır: motor, çözülen sesin 0'dan önceki kısmını atar;
+        // kaydırılmazsa ses anahtar kareden değil işaretlenen kareden başlar (görüntü anahtar kareden başladığı için ses kayardı).
+        // Başlangıç işareti olmayan kapta sıfırın yeri önemsizdir (kap ilk paketi başa alır): kopyalanan izler aynı çıkar.
+        var kay = !v.TamBaslangic && v.Sesler.Any(s => PcmKodlayicisi(bicim, s) is not null)
+            ? Math.Max(0, v.Tb.MikroAsagi(p.BasDamga) - v.Tb.MikroAsagi(p.AnahtarDamga))
+            : 0;
+        arg.AddRange(new[] { "-itsoffset", Arguman.Mikro(p.OffsetUs - p.SeekUs + konum + kay), "-i", v.Yol });
         var sesAyri = p.SesEsikUs.Length > 0;
         if (sesAyri)
         {
@@ -262,10 +352,12 @@ internal static class Kesim
             arg.AddRange(new[] { "-itsoffset", Arguman.Mikro(p.SesOffsetUs), "-i", v.Yol });
         }
 
-        if (!p.SonaKadar && p.SureUs is not null)
+        // Parça, görünen son karenin bitişinde biter (ses ve altyazı oraya kadar); görüntü paketleri aşağıda kendi yerinde kesilir.
+        var gorSon = !p.SonaKadar && p.SureUs is not null ? p.SureUs : null;
+        if (gorSon is not null)
         {
             arg.Add("-t");
-            arg.Add(Arguman.Mikro(p.SureUs.Value));
+            arg.Add(Arguman.Mikro(Math.Max(gorSon.Value, p.BitisUs ?? gorSon.Value) + kay));
         }
 
         arg.AddRange(new[] { "-map", "0:V:0", "-map", sesAyri ? "1:a" : "0:a?", "-map", "0:s?" });
@@ -276,11 +368,48 @@ internal static class Kesim
 
         arg.AddRange(new[] { "-c", "copy", "-map_metadata", "0", "-map_chapters", "0", "-max_muxing_queue_size", "9999" });
 
+        // MOV / MP4'te iz adları (OBS'nin "Masaüstü", "Mikrofon" adları): motor adı "name" diye okur, "title" diye yazar; olduğu gibi
+        // kopyalanınca parçada kayboluyordu. Başlık olarak verilir (dosyaya yine iz adı olarak yazılır).
+        if (bicim is "mov" or "mp4")
+        {
+            if (EtiketDegeri(v.TasinacakAd) is string ga)
+            {
+                arg.AddRange(new[] { "-metadata:s:v:0", "title=" + ga });
+            }
+
+            for (var i = 0; i < v.Sesler.Count; i++)
+            {
+                if (EtiketDegeri(v.Sesler[i].TasinacakAd) is string sa)
+                {
+                    arg.AddRange(new[] { "-metadata:s:a:" + i.ToString(CultureInfo.InvariantCulture), "title=" + sa });
+                }
+            }
+        }
+
+        // Zaman kodu: parça videonun ortasından başlıyorsa, parçanın ilk karesinin zaman kodu yazılır (eskiden her parça videonun
+        // başındaki zaman koduyla başlıyordu).
+        var ilkKare = v.KareHizi > 0 ? (long)Math.Round(v.Saniye(p.GercekBas) * v.KareHizi) : 0;
+        if (ilkKare > 0)
+        {
+            if (v.ZamanKodu is string zk && ZamanKoduHesabi.Ilerlet(zk, ilkKare, v.KareHizi) is string yeniZk)
+            {
+                arg.AddRange(new[] { "-metadata:s:v:0", "timecode=" + yeniZk });
+            }
+
+            if (v.GenelZamanKodu is string gzk && ZamanKoduHesabi.Ilerlet(gzk, ilkKare, v.KareHizi) is string yeniGzk)
+            {
+                arg.AddRange(new[] { "-metadata", "timecode=" + yeniGzk });
+            }
+        }
+
         // Açık GOP: başlangıçtaki anahtar kareden sonra gelip ondan önce gösterilen kareler önceki kareleri gerektirir; onlar parçada
         // olmadığı için çözülemezler (başlangıç işareti olmayan kapta parçanın başında bozuk görünürler). Zaten başlangıçtan önce
         // gösterildikleri için bırakılırlar. Kapalı GOP'ta böyle kare yoktur (hiçbir şey bırakılmaz). Doğrulama bunu bilir.
-        var anahtarUs = v.Tb.MikroAsagi(p.AnahtarDamga) - v.Tb.MikroAsagi(p.BasDamga);
+        var anahtarUs = v.Tb.MikroAsagi(p.AnahtarDamga) - v.Tb.MikroAsagi(p.BasDamga) + kay;
         var oncekiler = "(1-key)*lt(" + Zaman + "\\," + Arguman.Mikro(anahtarUs - 1000) + ")";
+        // Görüntünün sonu: çözme damgası kesim yerine gelen paketten başlayarak hiçbiri alınmaz (eskiden bunu "-t" yapıyordu; şimdi "-t"
+        // parçanın bittiği yer, ses oraya kadar sürer). Çözme damgası motorca her pakette doldurulur.
+        string Sonlu(string ifade) => gorSon is null ? ifade : "if(gte(dts*tb\\," + Arguman.Mikro(gorSon.Value + kay) + ")\\,1\\," + ifade + ")";
         for (var i = 0; i < p.SesEsikUs.Length; i++)
         {
             // Yalnızca eşikten önceki paketleri eler; kalan paketlerin verisine dokunmaz (doğrulamada MD5 ile denetlenir).
@@ -290,27 +419,28 @@ internal static class Kesim
 
         if (v.TamBaslangic)
         {
-            arg.AddRange(new[] { "-bsf:v", "noise=drop=" + oncekiler });
+            arg.AddRange(new[] { "-bsf:v", "noise=drop=" + Sonlu(oncekiler) });
         }
         else
         {
             // Başlangıç işareti olmayan kap: motor konuma giderken daha önceki bir anahtar kareye inebilir. Görüntü tam planlanan
             // anahtar karede başlar (ondan sonra gelen paketler alınır; yukarıdaki açık GOP kareleri hariç), ses ve altyazı da o andan.
             var k = anahtarUs;
-            arg.AddRange(new[] { "-bsf:v", "noise=drop=if(ld(0)\\," + oncekiler + "\\,if(key*gte(" + Zaman + "\\," + Arguman.Mikro(k - 2000) + ")\\,0*st(0\\,1)\\,1))" });
+            arg.AddRange(new[] { "-bsf:v", "noise=drop=" + Sonlu("if(ld(0)\\," + oncekiler + "\\,if(key*gte(" + Zaman + "\\," + Arguman.Mikro(k - 2000) + ")\\,0*st(0\\,1)\\,1))") });
             for (var i = 0; i < v.Sesler.Count; i++)
             {
                 var iz = i.ToString(CultureInfo.InvariantCulture);
-                if (bicim != "avi")
+                if (PcmKodlayicisi(bicim, v.Sesler[i]) is string pcm)
+                {
+                    // AVI sesin görüntüden ne kadar sonra başladığını saklayamaz: sıkıştırılmamış ses tam anahtar kareden başlatılır
+                    // (çözülüp aynı örneklerle yeniden yazılır; bu kayıpsızdır, doğrulama örnekleri birebir karşılaştırır). DVD'nin
+                    // sıkıştırılmamış sesi de böyle yazılır: MKV onu olduğu gibi saklayamaz.
+                    arg.AddRange(new[] { "-c:a:" + iz, pcm, "-filter:a:" + iz, "atrim=start=" + Arguman.Mikro(k) });
+                }
+                else if (bicim != "avi")
                 {
                     // Damgalar kapta saklanır: ses, görüntünün başladığı andan sonraki ilk paketten başlar.
                     arg.AddRange(new[] { "-bsf:a:" + iz, "noise=drop=lt(" + Zaman + "\\," + Arguman.Mikro(k - 1000) + ")" });
-                }
-                else if (AviPcmKodlayicisi(v.Sesler[i]) is string pcm)
-                {
-                    // AVI sesin görüntüden ne kadar sonra başladığını saklayamaz: sıkıştırılmamış ses tam anahtar kareden başlatılır
-                    // (çözülüp aynı biçimde yeniden yazılır; bu kayıpsızdır, doğrulama örnekleri birebir karşılaştırır).
-                    arg.AddRange(new[] { "-c:a:" + iz, pcm, "-filter:a:" + iz, "atrim=start=" + Arguman.Mikro(k) });
                 }
                 else
                 {
@@ -334,8 +464,30 @@ internal static class Kesim
         return arg;
     }
 
-    /// <summary>AVI'de örneği örneğine başlatılabilen (motorun yazabildiği) sıkıştırılmamış ses biçimi; değilse null.</summary>
-    internal static string? AviPcmKodlayicisi(SesIzi s) => s.Kodek is "pcm_s16le" or "pcm_f32le" ? s.Kodek : null;
+    /// <summary>
+    /// Sıkıştırılmamış sesin, çözülüp aynı örneklerle yeniden yazıldığı durumlar (yazılacak biçim; olduğu gibi kopyalanıyorsa null).
+    /// AVI: örneği örneğine başlatılabilen (motorun yazabildiği) biçimler. MKV: DVD'nin (VOB) sıkıştırılmamış sesi; MKV onu olduğu gibi
+    /// saklayamaz (eskiden böyle bir video hiç kesilemiyordu): 16 bit ise 16 bit, 20 / 24 bit ise 32 bit kayan noktalı yazılır (24 bit
+    /// tam sığar; örnekler birebir aynı kalır).
+    /// </summary>
+    internal static string? PcmKodlayicisi(string bicim, SesIzi s) => bicim switch
+    {
+        "avi" => s.Kodek is "pcm_s16le" or "pcm_f32le" ? s.Kodek : null,
+        "matroska" => s.Kodek == "pcm_dvd" ? (s.OrnekBicimi == "s16" ? "pcm_s16le" : "pcm_f32le") : null,
+        _ => null,
+    };
+
+    /// <summary>Etiket değeri komut satırına verilecek hâlde (satır sonu ve denetim karakterleri boşluk olur); boşsa null.</summary>
+    internal static string? EtiketDegeri(string? s)
+    {
+        if (string.IsNullOrWhiteSpace(s))
+        {
+            return null;
+        }
+
+        var t = new string(s!.Select(c => char.IsControl(c) ? ' ' : c).ToArray()).Trim();
+        return t.Length == 0 ? null : (t.Length > 200 ? t.Substring(0, 200) : t);
+    }
 
     /// <summary>Süzgeçte paketin çıktıdaki zamanı (saniye); gösterim damgası olmayan kapta çözme damgası.</summary>
     private const string Zaman = "if(eq(pts\\,nopts)\\,dts\\,pts)*tb";
@@ -345,7 +497,7 @@ internal static class Kesim
         var gecici = Cikti.GeciciAd(hedef);
         // Adında bu sürecin numarası var: varsa, aynı numarayı almış eski bir kopyanın yarıda kalmış dosyasıdır (motor üzerine yazmaz).
         Cikti.Sil(gecici);
-        var toplamUs = p.SonaKadar ? (long)((v.Saniye(v.SonDamga) - v.Saniye(p.BasDamga)) * 1_000_000) : p.SureUs!.Value;
+        var toplamUs = p.SonaKadar ? (long)((v.Saniye(v.SonDamga) - v.Saniye(p.BasDamga)) * 1_000_000) : p.BitisUs ?? p.SureUs!.Value;
         var saat = System.Diagnostics.Stopwatch.StartNew();
         Gunluk.Yaz("Kesim: " + v.Yol + " -> " + hedef + " | konum " + Arguman.Mikro(p.SeekUs) + ", kaydırma " + Arguman.Mikro(p.OffsetUs) +
                    ", süre " + (p.SonaKadar || p.SureUs is null ? "sona kadar" : Arguman.Mikro(p.SureUs.Value)) +
@@ -414,7 +566,7 @@ internal static class Kesim
     }
 }
 
-/// <summary>Çıktı dosyası: biçim (kaynakla aynı kap), ad (aslının yanına, var olanın üzerine yazmadan), yarım dosya.</summary>
+/// <summary>Çıktı dosyası: biçim (kaynakla aynı kap; yazılamayan kaplar MKV'ye), ad (aslının yanına, var olanın üzerine yazmadan), yarım dosya.</summary>
 internal static class Cikti
 {
     public static (string Bicim, string Uzanti) Bicim(Video v)

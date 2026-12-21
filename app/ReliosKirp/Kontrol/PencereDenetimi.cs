@@ -254,6 +254,33 @@ internal static partial class Denetimler
         r.Dogru(dosyalar.SequenceEqual(new[] { "o_1080p60_kırp1.mov", "o_1080p60_kırp2.mov" }), "dosya adları: " + string.Join(", ", dosyalar));
         Resim(r, w, ekran, "05-kaydedildi");
 
+        // 5b) Kayıttan sonra yeni parça: yalnızca o kaydedilir. Eskiden Kaydet öncekileri de ikinci kez kaydediyordu ("_kırp1_2"…).
+        // Parçaların hepsi kaydedilmişken düğme "yeniden kaydet" der; o sırada yapılan yeni seçim de tek başına kaydedilir.
+        r.Esit(w.KaydetMetni, "2 parçayı yeniden kaydet", "kayıttan sonra Kaydet düğmesi");
+        await w.GitAsync(8.0);
+        await w.GirisIsaretleAsync();
+        await w.GitAsync(9.0);
+        await w.CikisIsaretleAsync();
+        await w.ParcaEkleAsync();
+        r.Dogru(w.Parcalar.Count == 3, "üçüncü parça eklendi");
+        r.Esit(w.KaydetMetni, "Parçayı kaydet", "yeni parça eklenince Kaydet düğmesi (yalnızca kaydedilmemiş parça)");
+        r.Dogru(await w.KaydetAsync(), "yeni parça kaydedildi: " + w.DurumMetni);
+        dosyalar = Directory.GetFiles(cikis).Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        r.Dogru(dosyalar.SequenceEqual(new[] { "o_1080p60_kırp1.mov", "o_1080p60_kırp2.mov", "o_1080p60_kırp3.mov" }),
+            "yalnızca yeni parça kaydedildi, öncekiler ikinci kez kaydedilmedi: " + string.Join(", ", dosyalar));
+        r.Dogru(w.Parcalar.All(p => w.Kayitlar.TryGetValue(p, out var k) && k.Tamam && File.Exists(k.Yol)), "üç parça da kaydedildi görünüyor");
+        await w.GitAsync(0.5);
+        await w.GirisIsaretleAsync();
+        await w.GitAsync(1.0);
+        await w.CikisIsaretleAsync();
+        r.Esit(w.KaydetMetni, "Seçimi kaydet", "parçaların hepsi kaydedilmişken yeni seçim: Kaydet düğmesi");
+        r.Dogru(await w.KaydetAsync(), "seçim kaydedildi: " + w.DurumMetni);
+        dosyalar = Directory.GetFiles(cikis).Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        r.Dogru(dosyalar.SequenceEqual(new[] { "o_1080p60_kırp1.mov", "o_1080p60_kırp2.mov", "o_1080p60_kırp3.mov", "o_1080p60_kırp4.mov" }) && w.Parcalar.Count == 4,
+            "yalnızca seçim kaydedildi (sıradaki numarayla): " + string.Join(", ", dosyalar));
+        r.Esit(w.KaydetMetni, "4 parçayı yeniden kaydet", "hepsi kaydedilince Kaydet düğmesi");
+        Resim(r, w, ekran, "05b-yeniden");
+
         // 6) MKV: yalnızca seçim kaydediliyor (anahtar kareden başlar notu).
         var mkv = Path.Combine(videolar, "d_h264_opus.mkv");
         r.Dogru(await w.VideoAcAsync(mkv), "MKV açıldı");
@@ -311,6 +338,38 @@ internal static partial class Denetimler
         r.Esit(w.KonumDamga, (long?)uSon, "sınırda: Shift + → ve 2 kez → ile imleç 20 sn'deki anahtar kareden 2 kare sonra");
         r.Esit(w.GosterilenDamga, (long?)uSon, "sınırda: ekranda o kare");
         await w.SecimiKaldirAsync();
+
+        // 7d) Kareler arasında 25 sn boşluk (değişken kare hızı). Boşluktan önceki son karede: bitiş (O) boşluktan sonraki ilk karenin
+        // başına konur (eskiden videonun sonuna konuyordu), → o kareye gider (eskiden ilerlemiyordu), ← geri gelir; boşluğun içine
+        // gidilince imleç boşluktan önceki karede durur.
+        var bosluk = Path.Combine(videolar, "ze_kare_boslugu.mp4");
+        r.Dogru(await w.VideoAcAsync(bosluk), "kare boşluklu video açıldı");
+        var bv = w.Video!;
+        var bk = await KarelerAsync(bosluk);
+        var boslukOnce = bk.Last(k => bv.Saniye(k.Pts) < 10).Pts;
+        var boslukSonra = bk.First(k => k.Pts > boslukOnce).Pts;
+        await w.GitAsync(bv.Saniye(boslukOnce));
+        r.Esit(w.KonumDamga, (long?)boslukOnce, "kare boşluğu: boşluktan önceki son kareye gidildi");
+        await w.CikisIsaretleAsync();
+        r.Esit(w.Cikis, (long?)boslukSonra, "kare boşluğu: bitiş, boşluktan sonraki ilk karenin başı (videonun sonu " + bv.SonDamga.ToString(CultureInfo.InvariantCulture) + " değil)");
+        await w.KareAdimAsync(1);
+        r.Esit(w.KonumDamga, (long?)boslukSonra, "kare boşluğu: → boşluğun ötesindeki kareye gidiyor");
+        await w.KareAdimAsync(-1);
+        r.Esit(w.KonumDamga, (long?)boslukOnce, "kare boşluğu: ← geri geliyor");
+        await w.GitAsync(20.0);
+        r.Esit(w.KonumDamga, (long?)boslukOnce, "kare boşluğu: boşluğun içine gidilince imleç boşluktan önceki karede");
+        await w.SecimiKaldirAsync();
+
+        // 7e) Uzun video (260 sn): zaman çizelgesi imlecin hiç gitmediği bir yere yakınlaştırılınca oranın anahtar kare çizgileri de
+        // çıkar (eskiden anahtar kareler yalnızca video açılınca, o da 200 sn'den kısaysa okunuyordu).
+        r.Dogru(await w.VideoAcAsync(Path.Combine(videolar, "zj_uzun.mp4")), "uzun video açıldı");
+        r.Dogru(w.Cizelge.AnahtarCizgisi == 0, "uzun videonun tamamı görünürken anahtar kare çizgisi çizilmiyor");
+        w.Cizelge.Goster(200, 240);
+        var cizgiler = await Bekle(() => w.Cizelge.AnahtarCizgisi >= 8, 20000);
+        r.Dogru(cizgiler, "uzun video: yakınlaştırılan yerde anahtar kare çizgileri var (" + w.Cizelge.AnahtarCizgisi.ToString(CultureInfo.InvariantCulture) + " çizgi, 200-240 sn)");
+        await Task.Delay(300);
+        Resim(r, w, ekran, "08-uzun-yakin");
+        w.Cizelge.Tumu();
 
         // 7c) Ses dalgasının kendi iptali: ses izi hemen yeniden değişince önceki izin okuması arkada sürmez; açılamayan bir dosyayı açmayı
         // denemek açık videonun dalgasını yarıda bırakmaz (eskiden ikisi de açmayla aynı iptali kullanıyordu).

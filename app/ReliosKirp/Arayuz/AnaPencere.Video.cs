@@ -110,7 +110,7 @@ internal sealed partial class AnaPencere
             return false;
         }
 
-        if (_parcalar.Count > 0 && !_kaydedildi && !Kutu.Sor(this, "Yeni video açılsın mı?", "İşaretlediğin parçalar kaydedilmedi; yeni video açılınca silinir.", "Yeni videoyu aç", "Vazgeç"))
+        if (_parcalar.Count > 0 && !HepsiKaydedildi && !Kutu.Sor(this, "Yeni video açılsın mı?", "İşaretlediğin parçalar kaydedilmedi; yeni video açılınca silinir.", "Yeni videoyu aç", "Vazgeç"))
         {
             return false;
         }
@@ -164,11 +164,12 @@ internal sealed partial class AnaPencere
         _dizin = new KareDizini(v);
         var dalgaIptal = YeniDalga();
         _parcalar.Clear();
+        _kayitlar.Clear();
+        _parcaNo.Clear();
         _giris = null;
         _cikis = null;
         _konum = 0;
         _konumDamga = null;
-        _kaydedildi = false;
         _sonKayit = null;
         _bitmap = null;
         _gosterilenDamga = null;
@@ -412,13 +413,14 @@ internal sealed partial class AnaPencere
         t = Math.Max(0, Math.Min(_cizelge.Sure, t));
         try
         {
-            await dizin.HazirlaAsync(t, cts.Token);
+            // İstenen zamandaki kare: kareler arasında uzun boşluk varsa (değişken kare hızı) boşluğun başındaki kare.
+            var bulunan = await dizin.KareAsync(t, cts.Token);
             if (istek != _kareIstek || !ReferenceEquals(v, _v))
             {
                 return;
             }
 
-            var d = dizin.Kare(t) ?? v.IlkDamga;
+            var d = bulunan ?? v.IlkDamga;
             _konumDamga = d;
             _konum = v.Saniye(d);
             _cizelge.KonumAyarla(_konum);
@@ -550,7 +552,12 @@ internal sealed partial class AnaPencere
         }
     }
 
-    private async Task AnahtarlariOkuAsync()
+    /// <summary>
+    /// Zaman çizelgesinde görünen aralığın anahtar kareleri okunur (çizgileri için). Video açılınca ve görünen aralık her değiştiğinde
+    /// (yakınlaştırma, kaydırma; <paramref name="gecikmeli"/>: art arda değişimler bitince). Eskiden yalnızca video açılınca okunuyordu:
+    /// 200 sn'den uzun videoda yakınlaştırınca çizgiler yalnızca imlecin gezdiği yerlerde çıkıyordu.
+    /// </summary>
+    private async Task AnahtarlariOkuAsync(bool gecikmeli = false)
     {
         var dizin = _dizin;
         if (dizin is null)
@@ -563,6 +570,11 @@ internal sealed partial class AnaPencere
         _anahtarIptal = cts;
         try
         {
+            if (gecikmeli)
+            {
+                await Task.Delay(200, cts.Token);
+            }
+
             await dizin.HazirlaAraligiAsync(_cizelge.G0, _cizelge.G1, cts.Token);
             if (!cts.IsCancellationRequested)
             {
@@ -856,8 +868,15 @@ internal sealed partial class AnaPencere
             return;
         }
 
+        // Komşu kare okunan pencerelerde yoksa (kareler arasında 20 sn'den uzun boşluk) aranan yöne doğru okunarak bulunur; eskiden
+        // öyle bir boşluğun başında ileri kare tuşu hiç ilerlemiyordu.
         var buradan = _konumDamga ?? d.Value;
-        var yeni = yon > 0 ? dizin.Sonraki(buradan) : dizin.Onceki(buradan);
+        var yeni = yon > 0 ? await dizin.SonrakiAsync(buradan, iptal) : await dizin.OncekiAsync(buradan, iptal);
+        if (!ReferenceEquals(v, _v) || !ReferenceEquals(dizin, _dizin) || _oynatici.Oynuyor || iptal.IsCancellationRequested)
+        {
+            return;
+        }
+
         if (yeni is not null)
         {
             await GitAsync(v.Saniye(yeni.Value), ekraniBekle: false);
@@ -959,14 +978,15 @@ internal sealed partial class AnaPencere
             return;
         }
 
-        await dizin.HazirlaAsync(v.Saniye(d.Value) + 0.5, iptal);
+        // Bitiş, imlecin üstündeki kareyi de içerir: parçanın sonu bir sonraki karenin başıdır. Sonraki kare uzaktaysa (kareler arasında
+        // uzun boşluk) okunarak bulunur; eskiden öyle bir yerde bitiş videonun sonuna konuyordu. Yalnızca son karede videonun sonudur.
+        var sonraki = await dizin.SonrakiAsync(d.Value, iptal);
         if (!ReferenceEquals(v, _v) || !ReferenceEquals(dizin, _dizin) || _kaydediliyor || iptal.IsCancellationRequested)
         {
             return;
         }
 
-        // Bitiş, imlecin üstündeki kareyi de içerir: parçanın sonu bir sonraki karenin başıdır.
-        _cikis = dizin.Sonraki(d.Value) ?? v.SonDamga;
+        _cikis = sonraki ?? v.SonDamga;
         if (_giris is not null && _giris >= _cikis)
         {
             _giris = null;
@@ -998,7 +1018,6 @@ internal sealed partial class AnaPencere
         _parcalar.Sort((a, b) => a.Bas.CompareTo(b.Bas));
         _giris = null;
         _cikis = null;
-        _kaydedildi = false;
         Durumlar();
         ParcalariCizelgeye();
     }
@@ -1011,6 +1030,8 @@ internal sealed partial class AnaPencere
         }
 
         _parcalar.Remove(p);
+        _kayitlar.Remove(p);
+        _parcaNo.Remove(p);
         Durumlar();
         ParcalariCizelgeye();
     }

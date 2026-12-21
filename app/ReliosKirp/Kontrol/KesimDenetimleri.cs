@@ -150,6 +150,11 @@ internal static class KesimDenetimleri
         foreach (var yol in dosyalar)
         {
             var ad = Path.GetFileName(yol);
+            if (ad.StartsWith("ek_", StringComparison.Ordinal))
+            {
+                continue; // motorun çözemediği kodekler: kareleri çözülerek karşılaştırılamaz; kendi denetimi var (EkDurumlarAsync)
+            }
+
             Video v;
             try
             {
@@ -221,8 +226,36 @@ internal static class KesimDenetimleri
                     var sonuc = await Kesim.KesAsync(v, plan, hedef, null, CancellationToken.None);
                     var d = await Dogrulama.DogrulaAsync(v, plan, sonuc.Yol, CancellationToken.None);
                     var cozulen = await KareOzetleriAsync(sonuc.Yol);
-                    var ilkKare = v.TamBaslangic ? si : anahtarYerleri.Where(x => x <= si).DefaultIfEmpty(0).Max();
+                    // Başlangıç işaretli kapta parça işaretlenen karede başlar; içi yenilenen videoda (zh_) plan onu, görüntünün düzgün
+                    // başladığı daha önceki kareye alabilir (en çok bir anahtar kare aralığı kadar).
+                    var planBasi = kareler.BinarySearch(plan.BasDamga);
+                    var onceAlindi = plan.IstenenBas is not null;
+                    var basDogru = planBasi == si ? !onceAlindi
+                        : onceAlindi && ad.StartsWith("zh_", StringComparison.Ordinal) && planBasi >= 0 && planBasi < si && si - planBasi <= 61 && plan.IstenenBas == bas;
+                    var ilkKare = v.TamBaslangic ? planBasi : anahtarYerleri.Where(x => x <= si).DefaultIfEmpty(0).Max();
                     var (ok, msg) = Bagimsiz(kaynakOzetleri, cozulen, ilkKare, ei);
+                    if (!basDogru)
+                    {
+                        ok = false;
+                        msg += "; plan beklenmeyen karede başlıyor (" + planBasi.ToString(CultureInfo.InvariantCulture) + ")";
+                    }
+                    else if (onceAlindi)
+                    {
+                        msg += "; başlangıç " + (si - planBasi).ToString(CultureInfo.InvariantCulture) + " kare öne alındı";
+                    }
+
+                    // Parça, görünen son karenin bitişinde biter (ses oraya kadar): plandan bağımsız olarak karelerin sırasından.
+                    if (!plan.SonaKadar && !v.GosterimSirasiCozulerek)
+                    {
+                        var sonSira = kareler.BinarySearch(plan.GercekSon);
+                        var bitis = sonSira >= 0 && sonSira + 1 < n ? v.Tb.MikroAsagi(kareler[sonSira + 1]) - v.Tb.MikroAsagi(plan.BasDamga) : -1;
+                        if (plan.BitisUs != bitis || plan.BitisUs < plan.SureUs)
+                        {
+                            ok = false;
+                            msg += "; parçanın bitişi son karenin bitişi değil (" + (plan.BitisUs ?? -1).ToString(CultureInfo.InvariantCulture) + " / " + bitis.ToString(CultureInfo.InvariantCulture) + ")";
+                        }
+                    }
+
                     for (var i = 0; i < asilSesler.Count; i++)
                     {
                         var (sesOk, sesMsg) = BagimsizSes(v, plan, i, asilSesler[i], await SesCozAsync(sonuc.Yol, i));
@@ -319,7 +352,199 @@ internal static class KesimDenetimleri
             r.Dogru(TurkceVeTemiz(ex.Message), "olmayan dosya: " + ex.Message);
         }
 
+        await EkDurumlarAsync(r, videolar, cikis);
         await OynatmaSaatiAsync(r, videolar);
+    }
+
+    // ------------------------------------------------------------------ 1.0.2: incelemede bulunan kusurlar
+
+    /// <summary>
+    /// 1.0.2'de düzeltilen kusurların denetimleri: motorun çözemediği kodekler, sessiz ses, bozulmuş parçalar (doğrulama, yanlış
+    /// uyarı vermezken gerçek bozukluğu yine yakalamalı), kare boşluğu, iz adları, zaman kodu, içi yenilenen video, DVD sesi.
+    /// </summary>
+    private static async Task EkDurumlarAsync(Rapor r, string videolar, string cikis)
+    {
+        var ct = CancellationToken.None;
+        var tr = CultureInfo.InvariantCulture;
+        string Yol(string ad) => Path.Combine(videolar, ad);
+        bool Var(string ad)
+        {
+            if (File.Exists(Yol(ad)))
+            {
+                return true;
+            }
+
+            r.Hata(ad + " yok");
+            return false;
+        }
+
+        async Task<(Video V, KesimPlani P, string Yol, DogrulamaSonucu D)> KesAsync(string ad, double bas, double bit)
+        {
+            var v = await Inceleme.AcAsync(Yol(ad), ct);
+            var kareler = (await Inceleme.PaketOkuAsync(Yol(ad), "V:0", null, false, ct, v.EksikDamgaDoldur)).Select(x => x.Pts).Distinct().OrderBy(x => x).ToList();
+            long Kare(double t) => kareler.Last(x => x <= v.Damga(t));
+            var p = await Kesim.PlanlaAsync(v, Kare(bas), Kare(bit), ct);
+            var s = await Kesim.KesAsync(v, p, Cikti.BosAd(cikis, Path.GetFileNameWithoutExtension(ad) + "_ek", Cikti.Bicim(v).Uzanti), null, ct);
+            return (v, p, s.Yol, await Dogrulama.DogrulaAsync(v, p, s.Yol, ct));
+        }
+
+        // Bozulmuş parça: motorun komut satırı değiştirilerek kesilir (yanlış kesilmiş parça), asıl plana göre doğrulanır.
+        async Task<DogrulamaSonucu> BozukKesAsync(Video v, KesimPlani asil, string ad, List<string> arg)
+        {
+            var hedef = Cikti.BosAd(cikis, Path.GetFileNameWithoutExtension(v.Yol) + "_" + ad, Cikti.Bicim(v).Uzanti);
+            var sonuc = await Surec.CalistirAsync(Motor.Ffmpeg, arg.Concat(new[] { "-n", hedef }).ToList(), ct);
+            if (sonuc.Kod != 0 || !File.Exists(hedef))
+            {
+                return new DogrulamaSonucu { Tamam = true, Ozet = "bozuk parça üretilemedi: " + sonuc.Hata };
+            }
+
+            return await Dogrulama.DogrulaAsync(v, asil, hedef, ct);
+        }
+
+        // Ses izinin süzgecine ek bir bırakma koşulu ("-bsf:a:N noise=drop=…" hep vardır).
+        List<string> SesBirak(Video v, KesimPlani p, int iz, string kosul)
+        {
+            var arg = Kesim.Argumanlar(v, p);
+            var i = arg.IndexOf("-bsf:a:" + iz.ToString(tr));
+            arg[i + 1] = "noise=drop=(" + arg[i + 1].Substring("noise=drop=".Length) + ")+" + kosul;
+            return arg;
+        }
+
+        // Dosyanın ortasından (izlerin verisi) bir bayt değiştirilir.
+        string BaytBoz(string yol)
+        {
+            var hedef = Cikti.BosAd(cikis, Path.GetFileNameWithoutExtension(yol) + "_bayt", Path.GetExtension(yol));
+            var b = File.ReadAllBytes(yol);
+            b[(int)(b.Length * 0.6)] ^= 0xFF;
+            File.WriteAllBytes(hedef, b);
+            return hedef;
+        }
+
+        void Yakalandi(DogrulamaSonucu d, string ad, string? beklenen = null) =>
+            r.Dogru(!d.Tamam && (beklenen is null || d.Ozet.IndexOf(beklenen, StringComparison.Ordinal) >= 0), ad + " yakalanıyor: " + d.Ozet);
+
+        // 1) Motorun çözemediği kodekler: parça kesilir, paketleri ve zamanları doğrulanır; çözülemeyen iz sonuçta yazılır. Eskiden
+        //    her parça "doğrulanamadı" çıkıyordu. Bozulmuş parça yine yakalanır.
+        foreach (var (ad, iz, goruntu) in new[]
+                 {
+                     ("ek_cineform.mov", "görüntü (cfhd)", false), ("ek_png.mov", "görüntü (png)", false),
+                     ("ek_adpcm.mov", "1. ses izi (adpcm_ima_qt)", true), ("ek_tta.mkv", "1. ses izi (tta)", true),
+                 })
+        {
+            if (!Var(ad))
+            {
+                continue;
+            }
+
+            var (v, p, yol, d) = await KesAsync(ad, 1.0, 3.0);
+            r.Dogru(d.Tamam && d.GoruntuCozuldu == goruntu && d.Cozulemeyen.SequenceEqual(new[] { iz }) && d.Ozet.IndexOf("çözülerek denetlenmedi", StringComparison.Ordinal) > 0 &&
+                    d.GoruntuPaketi >= 60, ad + ": motorun çözemediği kodekte parça doğrulanıyor: " + d.Ozet);
+            Yakalandi(await Dogrulama.DogrulaAsync(v, p, BaytBoz(yol), ct), ad + ": bir baytı değişmiş parça");
+            var kisa = Kesim.Argumanlar(v, new KesimPlani
+            {
+                BasDamga = p.BasDamga, BitDamga = p.BitDamga, AnahtarDamga = p.AnahtarDamga, SeekUs = p.SeekUs, OffsetUs = p.OffsetUs, SesSeekUs = p.SesSeekUs,
+                SesOffsetUs = p.SesOffsetUs, SesEsikUs = p.SesEsikUs, SureUs = p.SureUs - 500_000, BitisUs = p.BitisUs - 500_000, GercekBas = p.GercekBas, GercekSon = p.GercekSon,
+            });
+            Yakalandi(await BozukKesAsync(v, p, "kisa", kisa), ad + ": yarım saniye erken biten parça");
+        }
+
+        // 2) Sessiz ses izi: paketleri birbirinin aynısı. Doğru parça doğrulanır (genel döngüde de); yanlış kesilmiş parça yakalanır.
+        foreach (var ad in new[] { "za_sessiz_ses.mp4", "zb_sessiz_opus.mkv", "zc_obs_sessiz_iz.mov" })
+        {
+            if (!Var(ad))
+            {
+                continue;
+            }
+
+            // Kısa parça, ikisi de anahtar olmayan karede: eskiden doğrulanamayan durum.
+            var (v, p, yol, d) = await KesAsync(ad, 4.2, 7.4);
+            var sessizIz = v.Sesler.Count - 1;
+            r.Dogru(d.Tamam && d.SesPaketi > 100, ad + ": sessiz ses izli kısa parça doğrulanıyor: " + d.Ozet);
+            Yakalandi(await Dogrulama.DogrulaAsync(v, p, BaytBoz(yol), ct), ad + ": bir baytı değişmiş parça");
+            var bit = (p.BitisUs!.Value / 1e6 - 0.5).ToString("0.000000", tr);
+            Yakalandi(await BozukKesAsync(v, p, "gec", SesBirak(v, p, sessizIz, "lt(pts*tb\\,0.5)")), ad + ": sessiz sesi yarım saniye geç başlayan parça", "başında eksik");
+            Yakalandi(await BozukKesAsync(v, p, "erken", SesBirak(v, p, sessizIz, "gte(pts*tb\\," + bit + ")")), ad + ": sessiz sesi yarım saniye erken biten parça", "sonuna kadar gitmiyor");
+            if (v.TamBaslangic)
+            {
+                // Ses 10 ms kaydırılır (ses, ikinci girdiden okunur: onun kaydırması değişir).
+                var arg = Kesim.Argumanlar(v, p);
+                var i = arg.LastIndexOf("-itsoffset");
+                arg[i + 1] = Arguman.Mikro(p.SesOffsetUs + 10_000);
+                Yakalandi(await BozukKesAsync(v, p, "kayik", arg), ad + ": sessiz sesi 10 ms kaymış parça");
+            }
+        }
+
+        // 3) Kareler arasında uzun boşluk: sonraki / önceki kare boşluğun ötesinde de bulunur.
+        if (Var("ze_kare_boslugu.mp4"))
+        {
+            var v = await Inceleme.AcAsync(Yol("ze_kare_boslugu.mp4"), ct);
+            var kareler = (await Inceleme.PaketOkuAsync(v.Yol, "V:0", null, false, ct)).Select(x => x.Pts).Distinct().OrderBy(x => x).ToList();
+            var once = kareler.Last(x => v.Saniye(x) < 10);
+            var sonra = kareler.First(x => x > once);
+            var dz = new KareDizini(v);
+            await dz.HazirlaAsync(v.Saniye(once) + 0.5, ct);
+            r.Dogru(v.Saniye(sonra) - v.Saniye(once) > 20 && dz.Sonraki(once) is null, "kare boşluğu: komşu pencerelerde sonraki kare yok (boşluk " +
+                                                                                          (v.Saniye(sonra) - v.Saniye(once)).ToString("0.0", tr) + " sn)");
+            r.Esit(await dz.SonrakiAsync(once, ct), (long?)sonra, "kare boşluğu: sonraki kare boşluğun ötesinde bulunuyor");
+            var dz2 = new KareDizini(v);
+            r.Esit(await dz2.OncekiAsync(sonra, ct), (long?)once, "kare boşluğu: önceki kare boşluğun gerisinde bulunuyor");
+            var dz3 = new KareDizini(v);
+            r.Esit(await dz3.KareAsync(20.0, ct), (long?)once, "kare boşluğu: boşluğun içindeki zamanda gösterilen kare, boşluktan önceki kare");
+            r.Dogru(await dz3.SonrakiAsync(kareler[kareler.Count - 1], ct) is null && await dz3.OncekiAsync(kareler[0], ct) is null &&
+                    await dz3.KareAsync(0, ct) == kareler[0], "kare boşluğu: son kareden sonrası ve ilk kareden öncesi yok");
+        }
+
+        // 4) MOV / MP4'te iz adları parçaya taşınır (eskiden kayboluyordu; pencere de adı hiç göstermiyordu).
+        foreach (var (ad, adlar) in new[] { ("f_cok_ses.mov", new[] { "Masaustu", "Mikrofon", "Muzik" }), ("zc_obs_sessiz_iz.mov", new[] { "Masaustu", "Mikrofon" }) })
+        {
+            if (!Var(ad))
+            {
+                continue;
+            }
+
+            var (v, _, yol, d) = await KesAsync(ad, 2.0, 5.0);
+            var c = await Inceleme.AcAsync(yol, ct);
+            r.Dogru(d.Tamam && v.Sesler.Select(x => x.Ad).SequenceEqual(adlar) && c.Sesler.Select(x => x.Ad).SequenceEqual(adlar),
+                ad + ": ses izlerinin adları parçada duruyor: " + string.Join(", ", c.Sesler.Select(x => x.Ad ?? "-")));
+        }
+
+        // 5) Zaman kodu: parçanın zaman kodu, parçanın ilk karesinin zaman kodu (eskiden her parça videonun başındaki kodla başlıyordu).
+        foreach (var (ad, bas, beklenen) in new[] { ("zf_zaman_kodu.mov", 2.4, "01:00:02:10"), ("zg_zaman_kodu_atlamali.mov", 3.003, "01:00:01;00") })
+        {
+            if (!Var(ad))
+            {
+                continue;
+            }
+
+            var (v, p, yol, d) = await KesAsync(ad, bas, bas + 3);
+            var c = await Inceleme.AcAsync(yol, ct);
+            r.Dogru(d.Tamam && c.ZamanKodu == beklenen, ad + ": parçanın zaman kodu " + (c.ZamanKodu ?? "-") + " (aslı " + (v.ZamanKodu ?? "-") + ", parça " +
+                                                         Math.Round(v.Saniye(p.BasDamga) * v.KareHizi).ToString(tr) + ". kareden; beklenen " + beklenen + ")");
+        }
+
+        // 6) İçi yenilenen video: işaretlenen kare "anahtar" kareden hemen sonraysa parça, görüntünün düzgün başladığı yerden başlatılır.
+        if (Var("zh_ic_yenileme.mp4"))
+        {
+            var (v, p, _, d) = await KesAsync("zh_ic_yenileme.mp4", 14.0 + 10 / 30.0, 15.5);
+            r.Dogru(d.Tamam && p.IstenenBas is not null && p.BasDamga < p.IstenenBas && v.Tb.Saniye(p.IstenenBas.Value - p.BasDamga) < 2.1,
+                "içi yenilenen video: parça işaretlenenden " + (p.IstenenBas is null ? "-" : Math.Round(v.Tb.Saniye(p.IstenenBas.Value - p.BasDamga) * v.KareHizi).ToString(tr)) +
+                " kare önce başlatıldı ve doğrulandı: " + d.Ozet);
+            var (_, p2, _, d2) = await KesAsync("zh_ic_yenileme.mp4", 13.9, 15.5);
+            r.Dogru(d2.Tamam && p2.IstenenBas is null, "içi yenilenen video: görüntünün düzgün olduğu karede parça tam işaretlenen karede başlıyor");
+        }
+
+        // 7) DVD (VOB) + sıkıştırılmamış ses: eskiden kesilemiyordu (MKV onu olduğu gibi saklayamaz); aynı örneklerle yazılır.
+        foreach (var (ad, kodek) in new[] { ("zi_dvd_pcm16.vob", "pcm_s16le"), ("zi2_dvd_pcm24.vob", "pcm_f32le") })
+        {
+            if (!Var(ad))
+            {
+                continue;
+            }
+
+            var (_, _, yol, d) = await KesAsync(ad, 3.2, 6.0);
+            var c = await Inceleme.AcAsync(yol, ct);
+            r.Dogru(d.Tamam && d.PcmIzi == 1 && c.Sesler.Count == 1 && c.Sesler[0].Kodek == kodek, ad + ": DVD sesi " + (c.Sesler.Count > 0 ? c.Sesler[0].Kodek : "-") + " olarak yazıldı: " + d.Ozet);
+        }
     }
 
     /// <summary>
@@ -578,16 +803,22 @@ internal static class KesimDenetimleri
         var kanal = Math.Max(1, v.Sesler[iz].Kanal);
         var yer = (long)Math.Round((v.Tb.Saniye(p.BasDamga) - v.BaslangicUs / 1e6) * hz);
         var n = cikti.Length / kanal;
-        // Ses, parçanın sonuna ya da aslındaki sesin sonuna kadar sürmeli.
-        var beklenen = Math.Max(0, Math.Min(p.SonaKadar ? long.MaxValue : (long)(p.SureUs!.Value / 1e6 * hz), asil.Length / kanal - yer));
+        // Ses, parçada görünen son karenin bitişine (ya da aslındaki sesin sonuna) kadar sürmeli; ondan en çok bir paket taşabilir.
+        var beklenen = Math.Max(0, Math.Min(p.SonaKadar ? long.MaxValue : (long)((p.BitisUs ?? p.SureUs!.Value) / 1e6 * hz), asil.Length / kanal - yer));
         if (n == 0 && asil.Skip((int)(yer * kanal)).Take((int)(beklenen * kanal)).All(x => x == 0))
         {
             return (true, ad + ": aslında da bu aralıkta ses yok");
         }
 
-        if (n < beklenen - hz / 20)
+        // Sona kadar giden parçada beklenen, aslının çözülen son örneğidir (AAC'de çözücünün sondaki yarım paketi ölçüme girer): pay geniş.
+        if (n < beklenen - (p.SonaKadar ? hz / 20 : hz / 200))
         {
             return (false, ad + " kısa: " + n.ToString(CultureInfo.InvariantCulture) + " örnek (beklenen " + beklenen.ToString(CultureInfo.InvariantCulture) + ")");
+        }
+
+        if (!p.SonaKadar && n > beklenen + hz / 8)
+        {
+            return (false, ad + " uzun: " + n.ToString(CultureInfo.InvariantCulture) + " örnek (beklenen " + beklenen.ToString(CultureInfo.InvariantCulture) + ")");
         }
 
         var sinir = v.Sesler[iz].Pcm ? 0f : 0.0002f;
@@ -617,7 +848,7 @@ internal static class KesimDenetimleri
         }
 
         var ok = enAz <= sinir;
-        return (ok, ad + ": " + n.ToString(CultureInfo.InvariantCulture) + " örnek " + (ok && enAz == 0 ? "aynı" : "en büyük fark " + enAz.ToString("0.000000", CultureInfo.InvariantCulture) +
+        return (ok, ad + ": " + n.ToString(CultureInfo.InvariantCulture) + " örnek (son kareye kadar " + beklenen.ToString(CultureInfo.InvariantCulture) + ") " + (ok && enAz == 0 ? "aynı" : "en büyük fark " + enAz.ToString("0.000000", CultureInfo.InvariantCulture) +
             " (örnek " + enAzYer.ToString(CultureInfo.InvariantCulture) + ", kayma " + enAzKayma.ToString(CultureInfo.InvariantCulture) + ")"));
     }
 
@@ -629,9 +860,10 @@ internal static class KesimDenetimleri
             return (false, "çıktıda kare yok");
         }
 
-        for (var j = 0; j + cikti.Count <= kaynak.Count; j++)
+        // Önce beklenen yer: hiç değişmeyen görüntüde kareler birbirinin aynısıdır, dizi aslında birden çok yerde bulunur.
+        foreach (var j in new[] { si }.Concat(Enumerable.Range(0, Math.Max(0, kaynak.Count - cikti.Count + 1))))
         {
-            if (kaynak[j] != cikti[0])
+            if (j < 0 || j + cikti.Count > kaynak.Count || kaynak[j] != cikti[0])
             {
                 continue;
             }

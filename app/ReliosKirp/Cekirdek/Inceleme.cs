@@ -12,7 +12,17 @@ internal sealed class SesIzi
 
     public string? Profil { get; set; }
 
+    /// <summary>İzin adı (seçim kutusunda gösterilir): başlık etiketi; MOV / MP4'te iz adı ("name").</summary>
     public string? Ad { get; set; }
+
+    /// <summary>
+    /// MOV / MP4'te izin adı ("name" etiketi; OBS'nin "Masaüstü", "Mikrofon" adları). Motor bu adı okurken "name", yazarken "title" diye
+    /// bekler: olduğu gibi kopyalanınca parçada kayboluyordu. Başlığı ("title") zaten olan izde null (o kendiliğinden kopyalanır).
+    /// </summary>
+    public string? TasinacakAd { get; set; }
+
+    /// <summary>Çözülen örneklerin biçimi (s16, s32, flt…): sıkıştırılmamış sesin kaç bitle saklanabileceğini belirler.</summary>
+    public string? OrnekBicimi { get; set; }
 
     /// <summary>İzin ilk örneğinin zamanı (saniye, dosyadaki zamanıyla).</summary>
     public double Baslangic { get; set; }
@@ -103,6 +113,15 @@ internal sealed class Video
     public int AltyaziSayisi { get; set; }
 
     public List<Bolum> Bolumler { get; } = new();
+
+    /// <summary>Görüntü izinin MOV / MP4'teki adı (bkz. <see cref="SesIzi.TasinacakAd"/>); yoksa null.</summary>
+    public string? TasinacakAd { get; set; }
+
+    /// <summary>Görüntü izindeki zaman kodu etiketi ("01:00:00:00"; kamera ve kurgu kayıtları); yoksa null.</summary>
+    public string? ZamanKodu { get; set; }
+
+    /// <summary>Dosyanın genel etiketlerindeki zaman kodu; yoksa null.</summary>
+    public string? GenelZamanKodu { get; set; }
 
     public bool Mov => KapAdi.Split(',').Any(k => k is "mov" or "mp4");
 
@@ -198,7 +217,9 @@ internal static class Inceleme
                     Kanal = (int)(Json.Tam(o, "channels") ?? 0),
                     Hz = (int)(Json.Tam(o, "sample_rate") ?? 0),
                     Profil = Json.Yazi(o, "profile"),
-                    Ad = Json.Yazi(etiket, "title"),
+                    Ad = Bos(Json.Yazi(etiket, "title")) ?? Bos(Json.Yazi(etiket, "name")),
+                    TasinacakAd = Bos(Json.Yazi(etiket, "title")) is null ? Bos(Json.Yazi(etiket, "name")) : null,
+                    OrnekBicimi = Json.Yazi(o, "sample_fmt"),
                     Baslangic = Json.Sayi(o, "start_time") ?? 0,
                     Tb = ZamanTabaniOku(Json.Yazi(o, "time_base")) ?? new ZamanTabani(1, 1_000_000),
                 });
@@ -216,6 +237,10 @@ internal static class Inceleme
 
         v.Kodek = Json.Yazi(goruntu, "codec_name") ?? "?";
         v.Profil = Json.Yazi(goruntu, "profile");
+        var goruntuEtiket = Json.Nesne(goruntu, "tags");
+        v.TasinacakAd = Bos(Json.Yazi(goruntuEtiket, "title")) is null ? Bos(Json.Yazi(goruntuEtiket, "name")) : null;
+        v.ZamanKodu = Bos(Json.Yazi(goruntuEtiket, "timecode"));
+        v.GenelZamanKodu = Bos(Json.Yazi(Json.Nesne(format, "tags"), "timecode"));
         v.Genislik = (int)(Json.Tam(goruntu, "width") ?? 0);
         v.Yukseklik = (int)(Json.Tam(goruntu, "height") ?? 0);
         v.KareHizi = Oran(Json.Yazi(goruntu, "avg_frame_rate")) ?? Oran(Json.Yazi(goruntu, "r_frame_rate")) ?? 0;
@@ -408,6 +433,54 @@ internal static class Inceleme
     }
 
     /// <summary>
+    /// Aslında <paramref name="anahtar"/> damgalı anahtar kareden çözmeye başlanınca motorun gösterdiği ilk karenin zamanı (saniye,
+    /// dosyadaki zamanıyla); ölçülemezse null. Olağan videoda anahtar karenin kendisidir; içi yenilenen (IDR'siz) kayıtta görüntü
+    /// düzelene kadarki kareler gösterilmez (bkz. Kesim.GosterilenAnahtarAsync).
+    /// </summary>
+    public static async Task<double?> IlkGosterilenAsync(Video v, long anahtar, CancellationToken iptal)
+    {
+        var us = Math.Max(0, v.Tb.MikroAsagi(anahtar) - v.BaslangicUs);
+        var arg = new List<string> { "-hide_banner", "-nostdin", "-v", "error" };
+        arg.AddRange(v.GirdiAyari);
+        arg.AddRange(new[]
+        {
+            "-copyts", "-noaccurate_seek", "-ss", Arguman.Mikro(us), "-i", v.Yol, "-map", "0:V:0",
+            "-vf", "trim=start_pts=" + anahtar.ToString(CultureInfo.InvariantCulture), "-frames:v", "1", "-fps_mode", "passthrough", "-f", "framemd5", "-",
+        });
+        var (zaman, kod) = await IlkKareSatiriAsync(arg, iptal).ConfigureAwait(false);
+        return kod == 0 ? zaman : null;
+    }
+
+    /// <summary>"framemd5" çıktısındaki ilk karenin zamanı (saniye) ve motorun çıkış kodu.</summary>
+    internal static async Task<(double? Zaman, int Kod)> IlkKareSatiriAsync(IReadOnlyList<string> arg, CancellationToken iptal)
+    {
+        double? zaman = null;
+        long tbPay = 0, tbPayda = 0;
+        var r = await Surec.CalistirAsync(Motor.Ffmpeg, arg, iptal, s =>
+        {
+            if (s.StartsWith("#tb 0:", StringComparison.Ordinal))
+            {
+                var t = s.Substring(6).Trim().Split('/');
+                if (t.Length == 2)
+                {
+                    long.TryParse(t[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out tbPay);
+                    long.TryParse(t[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out tbPayda);
+                }
+            }
+            else if (zaman is null && s.Length > 0 && s[0] != '#')
+            {
+                var p = s.Split(',');
+                if (p.Length >= 3 && tbPayda > 0 && long.TryParse(p[2].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var pts))
+                {
+                    zaman = (double)pts * tbPay / tbPayda;
+                }
+            }
+        }, ciktiTopla: false).ConfigureAwait(false);
+        iptal.ThrowIfCancellationRequested();
+        return (zaman, r.Kod);
+    }
+
+    /// <summary>
     /// B-kareli AVI'de paketlerin gösterim zamanı (paketlerde yazmaz): aralık çözülür, her kare hangi paketten çıktıysa (dosyadaki
     /// yerinden) o paketin gösterim zamanı olur. Çözücü kareleri <see cref="Video.Gecikme"/> kare gecikmeyle verdiği için zamanlar o
     /// kadar geri alınır (karenin gösterim sırasındaki yeri; AVI'de her kare bir damga). Eşleşmeyen paket olduğu gibi kalır.
@@ -573,6 +646,9 @@ internal static class Inceleme
         return new Paket(pts, dts, p[2].IndexOf('K') >= 0, ozet);
     }
 
+    /// <summary>Boş ya da yalnızca boşluk olan etiket yok sayılır.</summary>
+    private static string? Bos(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+
     private static long Sayi(string s) => long.TryParse(s.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var x) ? x : long.MinValue;
 
     /// <summary>Eksik damgaları doldurur: pts yoksa dts; dts yoksa sonraki bilinen dts'den geriye birer adım (yalnızca sıra için).</summary>
@@ -707,7 +783,10 @@ internal static class Hatalar
             return "Kaydedilemedi: bu klasöre yazma izni yok.";
         }
 
-        if (Icerir(h, "Could not find tag for codec") || Icerir(h, "not supported in this container") || Icerir(h, "codec not currently supported"))
+        // "Could not write header": kap, izlerden birinin kodeğini saklayamıyor (ör. DVD'nin sıkıştırılmamış sesi MKV'ye). Eskiden bu
+        // durumda motorun İngilizce satırı olduğu gibi gösteriliyordu.
+        if (Icerir(h, "Could not find tag for codec") || Icerir(h, "not supported in this container") || Icerir(h, "codec not currently supported") ||
+            Icerir(h, "Could not write header") || Icerir(h, "incorrect codec parameters"))
         {
             return "Bu videodaki bir iz bu dosya türüne kayıpsız yazılamıyor.";
         }

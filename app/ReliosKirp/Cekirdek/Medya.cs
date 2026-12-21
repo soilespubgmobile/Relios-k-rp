@@ -132,33 +132,7 @@ internal sealed class KareDizini
         var p = (long)Math.Floor(Math.Max(0, saniye) / Pencere);
         foreach (var i in new[] { p, p - 1, p + 1 })
         {
-            if (i < 0 || i * Pencere > _v.Saniye(_v.SonDamga))
-            {
-                continue;
-            }
-
-            lock (_kilit)
-            {
-                if (_okunan.Contains(i))
-                {
-                    continue;
-                }
-            }
-
-            var l = await Inceleme.PaketlerAsync(_v, i * Pencere, (i + 1) * Pencere + 0.5, iptal).ConfigureAwait(false);
-            lock (_kilit)
-            {
-                foreach (var pk in l)
-                {
-                    _kareler.Add(pk.Pts);
-                    if (pk.Anahtar)
-                    {
-                        _anahtarlar.Add(pk.Pts);
-                    }
-                }
-
-                _okunan.Add(i);
-            }
+            await PencereyiOkuAsync(i, iptal).ConfigureAwait(false);
         }
     }
 
@@ -172,32 +146,89 @@ internal sealed class KareDizini
 
         for (var i = (long)Math.Floor(Math.Max(0, bas) / Pencere); i * Pencere <= bit && !iptal.IsCancellationRequested; i++)
         {
-            bool okundu;
-            lock (_kilit)
-            {
-                okundu = _okunan.Contains(i);
-            }
+            await PencereyiOkuAsync(i, iptal).ConfigureAwait(false);
+        }
+    }
 
-            if (okundu || i * Pencere > _v.Saniye(_v.SonDamga))
-            {
-                continue;
-            }
+    private bool PencereVar(long i) => i >= 0 && i * Pencere <= _v.Saniye(_v.SonDamga);
 
-            var l = await Inceleme.PaketlerAsync(_v, i * Pencere, (i + 1) * Pencere + 0.5, iptal).ConfigureAwait(false);
-            lock (_kilit)
-            {
-                foreach (var pk in l)
-                {
-                    _kareler.Add(pk.Pts);
-                    if (pk.Anahtar)
-                    {
-                        _anahtarlar.Add(pk.Pts);
-                    }
-                }
+    /// <summary>Bir pencerenin (10 sn) kareleri, daha önce okunmadıysa.</summary>
+    private async Task PencereyiOkuAsync(long i, CancellationToken iptal)
+    {
+        if (!PencereVar(i))
+        {
+            return;
+        }
 
-                _okunan.Add(i);
+        lock (_kilit)
+        {
+            if (_okunan.Contains(i))
+            {
+                return;
             }
         }
+
+        var l = await Inceleme.PaketlerAsync(_v, i * Pencere, (i + 1) * Pencere + 0.5, iptal).ConfigureAwait(false);
+        lock (_kilit)
+        {
+            foreach (var pk in l)
+            {
+                _kareler.Add(pk.Pts);
+                if (pk.Anahtar)
+                {
+                    _anahtarlar.Add(pk.Pts);
+                }
+            }
+
+            _okunan.Add(i);
+        }
+    }
+
+    /// <summary>
+    /// d'den sonraki kare. Çevresindeki pencerelerde yoksa (kareler arasında uzun boşluk: değişken kare hızı, duran ekran kaydı) ileriye
+    /// doğru pencere pencere okunarak aranır; videonun sonuna kadar yoksa null. Eskiden yalnızca komşu pencereye bakılıyordu: 20 sn'den
+    /// uzun boşlukta "sonraki kare yok" sanılıyor, bitiş videonun sonuna konuyor, ileri kare tuşu ilerlemiyordu.
+    /// </summary>
+    public async Task<long?> SonrakiAsync(long d, CancellationToken iptal)
+    {
+        for (var i = (long)Math.Floor(Math.Max(0, _v.Saniye(d)) / Pencere); PencereVar(i); i++)
+        {
+            iptal.ThrowIfCancellationRequested();
+            await PencereyiOkuAsync(i, iptal).ConfigureAwait(false);
+            // Buraya kadarki bütün pencereler okundu: bulunan kare bu pencerenin içindeyse arada başka kare olamaz.
+            var y = Sonraki(d);
+            if (y is not null && _v.Saniye(y.Value) < (i + 1) * Pencere)
+            {
+                return y;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>d'den önceki kare; çevresinde yoksa geriye doğru okunarak aranır (bkz. <see cref="SonrakiAsync"/>). Yoksa null.</summary>
+    public async Task<long?> OncekiAsync(long d, CancellationToken iptal)
+    {
+        for (var i = (long)Math.Floor(Math.Max(0, _v.Saniye(d)) / Pencere); i >= 0; i--)
+        {
+            iptal.ThrowIfCancellationRequested();
+            await PencereyiOkuAsync(i, iptal).ConfigureAwait(false);
+            var y = Onceki(d);
+            if (y is not null && _v.Saniye(y.Value) >= i * Pencere)
+            {
+                return y;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Saniyedeki (ya da hemen öncesindeki) kare; öncesinde hiç kare yoksa ilk kare. Uzun kare boşluğunun içinde de doğru kareyi bulur.</summary>
+    public async Task<long?> KareAsync(double saniye, CancellationToken iptal)
+    {
+        await HazirlaAsync(saniye, iptal).ConfigureAwait(false);
+        var d = _v.Damga(saniye);
+        return await OncekiAsync(d + 1, iptal).ConfigureAwait(false) ?? await SonrakiAsync(d, iptal).ConfigureAwait(false);
     }
 
     /// <summary>Saniyedeki (ya da hemen öncesindeki) kare.</summary>

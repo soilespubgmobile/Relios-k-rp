@@ -77,6 +77,12 @@ internal sealed class ZamanCizelgesi : FrameworkElement
     /// <summary>Kullanıcı bir yere tıkladı ya da sürükledi (saniye, sürükleniyor mu).</summary>
     public event Action<double, bool>? KonumIstendi;
 
+    /// <summary>Görünen aralık değişti (yakınlaştırma, kaydırma): pencere o aralığın anahtar karelerini okur.</summary>
+    public event Action? GorunumDegisti;
+
+    /// <summary>Denetimler için: görünen aralıkta çizilen anahtar kare çizgisi sayısı (çizgiler gösterilmeyecek kadar uzaksa 0).</summary>
+    internal int AnahtarCizgisi => Dizin is null || G1 - G0 > 180 ? 0 : Dizin.Anahtarlar(G0, G1).Count;
+
     /// <summary>Küçük resim yükleyici (pencere verir): saniye, genişlik, yükseklik.</summary>
     public Func<double, int, int, CancellationToken, Task<BitmapSource?>>? ResimYukle { get; set; }
 
@@ -177,10 +183,15 @@ internal sealed class ZamanCizelgesi : FrameworkElement
             a = Math.Max(0, Sure - g);
         }
 
+        var degisti = Math.Abs(G0 - a) > 1e-9 || Math.Abs(G1 - (a + g)) > 1e-9;
         G0 = a;
         G1 = a + g;
         Yenile();
         ImleciCiz();
+        if (degisti)
+        {
+            GorunumDegisti?.Invoke();
+        }
     }
 
     private double Genislik => Math.Max(1, ActualWidth - 2 * YanPay);
