@@ -70,7 +70,7 @@ Düzeltmeler 1.0.2 (sürüm kuralı); yeni dal `surum-1.0.2` (surum-1.0.1'den). 
   yeni parça ve yalnızca seçim kaydedildi, sıradaki numarayla; 7d: kare boşluğunun hepsi; 7e: 200-240 sn'de 9 çizgi), açılış tamam (boşta
   işlemci 0). Ekran görüntüleri `05b-yeniden` ("4 parçayı yeniden kaydet") ve `08-uzun-yakin` düzgün. Exe 31.414.272 bayt, SHA-256
   `09d5c580b1e7922ec18b957632d41739543dc7514edab40a807c9d0cb620e299`: kullanıcıya verildi. **main + 1.0.2 yayını sorulmadı; onaysız yapma.**
-  (Kullanıcı 22 Aralık'ta GitHub sonuçlarına gönderimden sonra değil, sonra bakılmasını istedi: koşuyu bekleme ya da yoklama.)
+  (22 Aralık kullanıcı: "Githuba gönderince sonuçlara 24 saat sonra bakarsın": gönderince koşuyu bekleme ya da yoklama.)
 - Bilinen, değişmedi: AC-3 gibi kodeklerde sesi dosyanın sonuna varan parçada bağımsız ölçüm son örnekte ~0,009 fark gösterir (ölçümün
   kendisinden; paketler bayt bayt aynı; deneme videolarında yok).
 
