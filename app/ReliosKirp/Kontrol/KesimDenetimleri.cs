@@ -299,11 +299,11 @@ internal static class KesimDenetimleri
         File.Copy(kaynak, trVideo, true);
         var v = await Inceleme.AcAsync(trVideo, CancellationToken.None);
         var p = await Kesim.PlanlaAsync(v, v.Damga(2.0), v.Damga(4.0), CancellationToken.None);
-        var s1 = await Kesim.KesAsync(v, p, Cikti.Ad(v, tr, 1, 1), null, CancellationToken.None);
+        var s1 = await Kesim.KesAsync(v, p, Cikti.Ad(v, tr, 1), null, CancellationToken.None);
         var d1 = await Dogrulama.DogrulaAsync(v, p, s1.Yol, CancellationToken.None);
-        r.Dogru(d1.Tamam && Path.GetFileName(s1.Yol) == "Çekim — 1 (son) ş_kırp.mov", "Türkçe karakterli, boşluklu yol: " + Path.GetFileName(s1.Yol) + " · " + d1.Ozet);
-        var s2 = await Kesim.KesAsync(v, p, Cikti.Ad(v, tr, 1, 1), null, CancellationToken.None);
-        r.Dogru(Path.GetFileName(s2.Yol) == "Çekim — 1 (son) ş_kırp_2.mov" && new FileInfo(s1.Yol).Length == s2.Boyut,
+        r.Dogru(d1.Tamam && Path.GetFileName(s1.Yol) == "Çekim — 1 (son) ş_kırp1.mov", "Türkçe karakterli, boşluklu yol: " + Path.GetFileName(s1.Yol) + " · " + d1.Ozet);
+        var s2 = await Kesim.KesAsync(v, p, Cikti.Ad(v, tr, 1), null, CancellationToken.None);
+        r.Dogru(Path.GetFileName(s2.Yol) == "Çekim — 1 (son) ş_kırp1_2.mov" && new FileInfo(s1.Yol).Length == s2.Boyut,
             "aynı ad var: üzerine yazılmadı, ikinci dosya _2 (" + Path.GetFileName(s2.Yol) + ")");
 
         // İptal: yarım dosya kalmaz.
@@ -315,7 +315,7 @@ internal static class KesimDenetimleri
             try
             {
                 cts.CancelAfter(150);
-                await Kesim.KesAsync(uzun, pu, Cikti.Ad(uzun, cikis, 1, 1), ilerleme, cts.Token);
+                await Kesim.KesAsync(uzun, pu, Cikti.Ad(uzun, cikis, 1), ilerleme, cts.Token);
                 r.Dogru(true, "iptal: kesim iptalden önce bitti (dosya tam)");
             }
             catch (OperationCanceledException)

@@ -477,6 +477,17 @@ internal static class Kesim
         _ => null,
     };
 
+    /// <summary>
+    /// Parçanın dosyada kapsadığı aralık (videonun zamanıyla, saniye): görünen ilk kare ve görünen son karenin bitişi. İşaretlenenden
+    /// farklı olabilir: başlangıç işareti olmayan kapta parça önceki anahtar kareden başlar; kesim temiz bir noktaya otursun diye sonda
+    /// birkaç kare fazla olabilir; içi yenilenen videoda parça biraz önce başlar.
+    /// </summary>
+    internal static (double Bas, double Son) DosyadakiAralik(Video v, KesimPlani p) =>
+        (v.Saniye(p.GercekBas), p.BitisUs is long b && !p.SonaKadar ? v.Saniye(p.BasDamga) + b / 1_000_000.0 : v.Saniye(p.BitDamga));
+
+    /// <summary>Parçanın dosyadaki aralığı işaretlenenden farklı mı (listede gösterilir).</summary>
+    internal static bool AralikFarkli(KesimPlani p, long istenenBas) => p.GercekBas != istenenBas || p.SondaFazla > 0;
+
     /// <summary>Etiket değeri komut satırına verilecek hâlde (satır sonu ve denetim karakterleri boşluk olur); boşsa null.</summary>
     internal static string? EtiketDegeri(string? s)
     {
@@ -601,11 +612,14 @@ internal static class Cikti
         return ("matroska", ".mkv");
     }
 
-    /// <summary>"ad_kırp.mov"; birden çok parçada "ad_kırp1.mov", "ad_kırp2.mov"; varsa "_2", "_3"...</summary>
-    public static string Ad(Video v, string klasor, int sira, int toplam)
+    /// <summary>
+    /// "ad_kırp1.mov", "ad_kırp2.mov"…: numara, parçanın listede görünen numarasıdır (tek parçada da; eskiden tek parça numarasız
+    /// "ad_kırp" oluyordu, sonradan eklenen parça "ad_kırp2" olunca "kırp1" hiç olmuyordu). Varsa "_2", "_3"… (üzerine yazılmaz).
+    /// </summary>
+    public static string Ad(Video v, string klasor, int no)
     {
         var (_, uz) = Bicim(v);
-        var kok = Path.GetFileNameWithoutExtension(v.Yol) + "_kırp" + (toplam > 1 ? sira.ToString(CultureInfo.InvariantCulture) : "");
+        var kok = Path.GetFileNameWithoutExtension(v.Yol) + "_kırp" + no.ToString(CultureInfo.InvariantCulture);
         return BosAd(klasor, kok, uz);
     }
 

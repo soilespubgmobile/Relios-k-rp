@@ -21,6 +21,9 @@ internal sealed class ParcaKaydi
     public string? Ayrinti { get; set; }
 
     public bool Tamam { get; set; }
+
+    /// <summary>Parçanın dosyada kapsadığı aralık, işaretlenenden farklıysa (listede gösterilir); değilse null.</summary>
+    public string? Dosyada { get; set; }
 }
 
 /// <summary>Kaydetme: her parça için plan → kesim → doğrulama; biri olmazsa ötekiler yine kaydedilir.</summary>
@@ -28,6 +31,7 @@ internal sealed partial class AnaPencere
 {
     private readonly Dictionary<KesimParcasi, ParcaKaydi> _kayitlar = new();
     private readonly Dictionary<KesimParcasi, int> _parcaNo = new();
+    private int _enBuyukNo;
     private bool _kaydediliyor;
     private CancellationTokenSource? _kayitIptal;
     private bool _kapanacak;
@@ -44,7 +48,23 @@ internal sealed partial class AnaPencere
     /// <summary>Denetimler için: Kaydet düğmesinde yazan.</summary>
     internal string KaydetMetni => ((TextBlock)((StackPanel)_kaydetDugme.Content).Children[1]).Text;
 
-    internal async Task<bool> KaydetAsync()
+    /// <summary>Listede ve zaman çizelgesinde görünen numaralar (dosya adındakiyle aynı; bkz. <see cref="KayitKurali.Numaralar"/>).</summary>
+    private int[] ParcaNumaralari() => KayitKurali.Numaralar(_parcalar, _parcaNo, _enBuyukNo);
+
+    /// <summary>Denetimler için: listede görünen numaralar.</summary>
+    internal IReadOnlyList<int> ListeNumaralari => ParcaNumaralari();
+
+    /// <summary>Denetimler için: "Video aç" düğmesine basılabiliyor mu.</summary>
+    internal bool AcDugmesiAcik => _acDugme.IsEnabled;
+
+    /// <summary>Denetimler için: kayıt yerinde yazan.</summary>
+    internal string KayitYeriMetni => _kayitYeriYazi.Text;
+
+    /// <summary>
+    /// Kaydet. <paramref name="klavyeden"/>: Ctrl + S. Parçaların hepsi kaydedilmiş ve yeni seçim yoksa Ctrl + S hiçbir şey kaydetmez
+    /// (alışkanlıkla basılınca kopyalar yazılmasın; eskiden yazılıyordu); düğmeye basınca önce sorulur.
+    /// </summary>
+    internal async Task<bool> KaydetAsync(bool klavyeden = false)
     {
         if (_v is null || _kaydediliyor || _kayitBekliyor || _kapandi)
         {
@@ -79,10 +99,27 @@ internal sealed partial class AnaPencere
             return false;
         }
 
-        var liste = Kaydedilecekler();
-        if (liste.Count == 0)
+        var secim = Kaydedilecekler();
+        if (secim.Liste.Count == 0)
         {
             return false;
+        }
+
+        if (secim.Yeniden)
+        {
+            if (klavyeden)
+            {
+                _durumYazi.Text = "Parçaların hepsi kaydedildi. Yeni kopyalarını kaydetmek istersen \"yeniden kaydet\" düğmesine bas.";
+                _durumYazi.Foreground = Parca.F("Yazi2");
+                _durumYazi.Visibility = Visibility.Visible;
+                return false;
+            }
+
+            if (!Kutu.Sor(this, "Parçalar zaten kaydedildi", "Kaydedilen parçaların yeni kopyaları yazılsın mı? Var olan dosyaların üzerine yazılmaz; yeni dosyaların adının sonuna \"_2\" gibi bir ek gelir.",
+                    "Yeni kopyaları kaydet", "Vazgeç"))
+            {
+                return false;
+            }
         }
 
         if (_oynatici.Oynuyor)
@@ -93,67 +130,64 @@ internal sealed partial class AnaPencere
         var klasor = KayitKlasoru();
         if (klasor is null || !Cikti.Yazilabilir(klasor))
         {
+            // Klasör hiç yoksa (çıkarılmış bir disk, silinmiş klasör) bu söylenir; izin yoksa o. Başka bir klasör seçilirse yalnızca bu kayıtta
+            // kullanılır: eskiden seçilen klasör kalıcı oluyor, sonraki videolar da oraya kaydediliyordu.
+            var yok = klasor is not null && !Directory.Exists(klasor);
+            var baslik = yok ? "Kayıt klasörü bulunamadı" : "Kayıt yerine yazılamıyor";
             if (Ortam.Denetimde)
             {
-                Kutu.Goster(this, "Kayıt yerine yazılamıyor", klasor ?? "");
+                Kutu.Goster(this, baslik, klasor ?? "");
                 return false;
             }
 
-            Kutu.Goster(this, "Kayıt yerine yazılamıyor", (string.IsNullOrEmpty(_ayarlar.KayitYeri) ? "Videonun bulunduğu klasöre" : "Seçili klasöre") +
-                                                          " kayıt izni yok. Parçaların kaydedileceği başka bir klasör seç.", uyari: true);
-            var secilen = KlasorSecici.Sec(this, "Parçaların kaydedileceği klasör", null);
+            var neden = yok
+                ? "Kayıt klasörü bulunamadı: " + klasor + ". Çıkarılmış bir diskte ya da silinmiş olabilir."
+                : (string.IsNullOrEmpty(_ayarlar.KayitYeri) ? "Videonun bulunduğu klasöre" : "Seçili klasöre") + " kayıt izni yok.";
+            Kutu.Goster(this, baslik, neden + " Bu kayıt için başka bir klasör seç. Kayıt yerini kalıcı olarak \"Değiştir\" ile değiştirebilirsin.", uyari: true);
+            var secilen = KlasorSecici.Sec(this, "Bu kaydın klasörü", null);
             if (secilen is null || !Cikti.Yazilabilir(secilen))
             {
                 return false;
             }
 
-            _ayarlar.KayitYeri = secilen;
-            _ayarlar.Kaydet();
             klasor = secilen;
         }
 
-        // Klasör sorulurken durum değişmiş olabilir: kaydedilecekler yeniden belirlenir.
-        liste = Kaydedilecekler();
-        if (liste.Count == 0)
+        // Klasör sorulurken durum değişmiş olabilir: kaydedilecekler yeniden belirlenir ("yeniden" ise yalnızca sorulduysa).
+        var yeniden = secim.Yeniden;
+        secim = Kaydedilecekler();
+        if (secim.Liste.Count == 0 || secim.Yeniden != yeniden)
         {
             return false;
         }
 
-        // Seçim kaydediliyorsa o da listeye parça olarak girer (durumu görünsün).
-        if (liste.Count == 1 && !_parcalar.Contains(liste[0]))
+        var liste = secim.Liste;
+
+        // Seçim de kaydediliyorsa listeye parça olarak girer (durumu ve numarası görünsün).
+        if (secim.SecimDahil)
         {
-            _parcalar.Add(liste[0]);
+            _parcalar.Add(liste[liste.Count - 1]);
             _parcalar.Sort((a, b) => a.Bas.CompareTo(b.Bas));
             _giris = null;
             _cikis = null;
             ParcalariCizelgeye();
         }
 
-        // Dosya adındaki numara: parçaların hepsi kaydedilirken listedeki sıra (1, 2, 3…). Yalnızca sonradan eklenen (ya da kaydedilememiş)
-        // parça kaydedilirken öncekilerin numarası değişmez; yeni parça sıradaki numarayı alır (ilk iki parçadan sonra eklenen: 3).
+        // Dosya adındaki numara, listede görünen numaradır; kaydedilmeye başlanan parçanın numarası bundan sonra değişmez (öne yeni parça
+        // eklense de). Eskiden liste sırayı gösteriyordu, dosya başka numarayla kaydediliyordu.
         var tumu = _parcalar.ToList();
-        foreach (var eski in _parcaNo.Keys.Where(x => !tumu.Contains(x)).ToList())
+        var numaralar = ParcaNumaralari();
+        for (var i = 0; i < tumu.Count; i++)
         {
-            _parcaNo.Remove(eski);
-        }
-
-        if (liste.Count == tumu.Count)
-        {
-            for (var i = 0; i < tumu.Count; i++)
+            if (liste.Contains(tumu[i]) && !_parcaNo.ContainsKey(tumu[i]))
             {
-                _parcaNo[tumu[i]] = i + 1;
-            }
-        }
-        else
-        {
-            var sonNo = _parcaNo.Count > 0 ? _parcaNo.Values.Max() : 0;
-            foreach (var p in liste.Where(x => !_parcaNo.ContainsKey(x)))
-            {
-                _parcaNo[p] = ++sonNo;
+                _parcaNo[tumu[i]] = numaralar[i];
+                _enBuyukNo = Math.Max(_enBuyukNo, numaralar[i]);
             }
         }
 
-        var enBuyukNo = Math.Max(tumu.Count, _parcaNo.Values.Max());
+        // Listede kalan sıralama: dosya numarasına göre değil, listedeki (zaman) sırayla kaydedilir.
+        liste = tumu.Where(liste.Contains).ToList();
         var cts = new CancellationTokenSource();
         _kayitIptal = cts;
         _kaydediliyor = true;
@@ -172,6 +206,7 @@ internal sealed partial class AnaPencere
         Durumlar();
         var tamam = 0;
         var hata = 0;
+        var dogrulanamadi = 0;
         var durdu = false;
         long toplam = 0;
         var saat = System.Diagnostics.Stopwatch.StartNew();
@@ -204,7 +239,7 @@ internal sealed partial class AnaPencere
                         throw new VideoHatasi("Diskte yer yok: yaklaşık " + Sure.Boyut(gerekli) + " gerekiyor, " + Sure.Boyut(bos.Value) + " boş.");
                     }
 
-                    var hedef = Cikti.Ad(v, klasor, _parcaNo[p], enBuyukNo);
+                    var hedef = Cikti.Ad(v, klasor, _parcaNo[p]);
                     k.Metin = "Kesiliyor";
                     k.Oran = 0;
                     ParcaListesiniYaz();
@@ -237,6 +272,8 @@ internal sealed partial class AnaPencere
                         _sonKayit = sonuc.Yol;
                         k.Tamam = true;
                         k.Renk = "Iyi";
+                        var (dBas, dSon) = Kesim.DosyadakiAralik(v, plan);
+                        k.Dosyada = Kesim.AralikFarkli(plan, p.Bas) ? "Dosyada: " + Sure.Yaz(dBas) + "  →  " + Sure.Yaz(dSon) : null;
                         k.Metin = "Kaydedildi ve doğrulandı · " + Sure.Boyut(sonuc.Boyut);
                         k.Ayrinti = Path.GetFileName(sonuc.Yol) + "\n" + d.Ozet + (plan.SondaFazla > 0
                             ? "\nSonda " + plan.SondaFazla.ToString(CultureInfo.InvariantCulture) + " kare fazla (kayıpsız kesimin gereği; boşluk olmasın diye)."
@@ -250,6 +287,7 @@ internal sealed partial class AnaPencere
                     else
                     {
                         hata++;
+                        dogrulanamadi++;
                         var sakla = Cikti.DogrulanamayaniSakla(sonuc.Yol);
                         k.Yol = sakla;
                         k.Renk = "Fark";
@@ -286,6 +324,9 @@ internal sealed partial class AnaPencere
                         : "Beklenmedik bir hata oldu: " + ex.Message;
                     if (dogrulanmamis is not null)
                     {
+                        // Doğrulanırken hata: dosya silinmez; parça "doğrulanamadı" sayılır.
+                        dogrulanamadi++;
+                        k.Metin = "Doğrulanamadı";
                         k.Yol = Cikti.DogrulanamayaniSakla(dogrulanmamis);
                         k.Ayrinti += "\nDosya silinmedi: " + Path.GetFileName(k.Yol);
                         dogrulanmamis = null;
@@ -319,8 +360,7 @@ internal sealed partial class AnaPencere
         }
         else
         {
-            metin = (tamam > 0 ? tamam.ToString(CultureInfo.InvariantCulture) + " parça kaydedildi; " : "") + hata.ToString(CultureInfo.InvariantCulture) +
-                    " parça kaydedilemedi. Nedeni parçanın altında yazıyor.";
+            metin = KayitKurali.Ozet(tamam, dogrulanamadi, hata - dogrulanamadi);
             renk = "Fark";
         }
 
@@ -429,6 +469,17 @@ internal sealed partial class AnaPencere
         {
             var a = Parca.Yazi(k.Ayrinti, 12, "Yazi3", sar: true);
             a.Margin = new Thickness(0, 3, 6, 0);
+            y.Children.Add(a);
+        }
+        else if (k.Tamam && k.Dosyada is not null)
+        {
+            // Dosya işaretlenenden farklı bir aralığı kapsıyor (önceki anahtar kareden başlıyor ya da sonda birkaç kare fazla): listede
+            // görünsün (eskiden yalnızca ipucundaydı).
+            var a = Parca.Yazi(k.Dosyada, 12, "Yazi3");
+            a.Margin = new Thickness(0, 3, 6, 0);
+            a.TextTrimming = TextTrimming.CharacterEllipsis;
+            a.ToolTip = "Kayıpsız kesimde parça bir anahtar kareden başlar ve temiz bir noktada biter; dosyadaki parça bu aralığı kapsar.";
+            System.Windows.Documents.Typography.SetNumeralAlignment(a, FontNumeralAlignment.Tabular);
             y.Children.Add(a);
         }
 

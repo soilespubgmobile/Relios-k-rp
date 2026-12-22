@@ -25,12 +25,73 @@ internal static class BirimDenetimleri
         KodekListesi(r);
         ZamanKodlari(r);
         KesimArgumanlari(r);
+        KayitKurallari(r);
     }
 
     /// <summary>
     /// Birbirinin aynısı paketler (sessiz ses, hiç değişmeyen görüntü): dizi aslında birden çok yerde bulunur; beklenen yerdeki seçilir.
     /// Eskiden ilk bulunan yer alınıyor, doğru parça "zamanları uyuşmuyor" diye doğrulanamıyordu. Baytı ya da sırası farklı parça yine yakalanır.
     /// </summary>
+    /// <summary>
+    /// Kaydet'in kuralları (pencereden ayrı): parça numarası dosya adındakiyle aynı; kaydedilmiş parça (dosyası taşınsa da) yeniden
+    /// kaydedilmez; işaretlenmiş seçim kaydedilmemiş parçalarla birlikte kaydedilir; kaydedilecek bir şey yoksa "yeniden kaydet".
+    /// </summary>
+    private static void KayitKurallari(Rapor r)
+    {
+        string N(int[] a) => string.Join(",", a.Select(x => x.ToString(CultureInfo.InvariantCulture)));
+        var a = "a";
+        var b = "b";
+        var c = "c";
+        var d = "d";
+        var verilen = new Dictionary<string, int>();
+        r.Esit(N(KayitKurali.Numaralar(new[] { a, b, c }, verilen, 0)), "1,2,3", "hiç kayıt yokken numara = sıra");
+
+        // a, b kaydedildi (1, 2). Sonra en başa c eklendi: c 3 olur, a ve b numarasını korur (dosya adlarıyla aynı).
+        verilen[a] = 1;
+        verilen[b] = 2;
+        r.Esit(N(KayitKurali.Numaralar(new[] { c, a, b }, verilen, 2)), "3,1,2", "kayıttan sonra öne eklenen parça sıradaki numarayı alır, öncekiler değişmez");
+        r.Esit(N(KayitKurali.Numaralar(new[] { c, a, d, b }, verilen, 2)), "3,1,4,2", "kaydedilmemiş iki parça kendi aralarında sırayla");
+
+        // b kaldırıldı: numarası (2) yeniden verilmez (o adda dosya var).
+        verilen.Remove(b);
+        r.Esit(N(KayitKurali.Numaralar(new[] { a, d }, verilen, 2)), "1,3", "kaldırılan kaydedilmiş parçanın numarası yeniden verilmez");
+
+        // Kaydedilecekler.
+        var kayitli = new HashSet<string> { a, b };
+        var s1 = KayitKurali.Kaydedilecekler(new[] { a, b, c }, x => kayitli.Contains(x), null);
+        r.Dogru(s1.Liste.SequenceEqual(new[] { c }) && !s1.Yeniden && !s1.SecimDahil, "yalnızca kaydedilmemiş parça kaydedilir (dosyası taşınmış olsa da kaydedilmiş parça yeniden kaydedilmez)");
+        r.Esit(KayitKurali.DugmeYazisi(s1), "Parçayı kaydet", "düğme: tek kaydedilmemiş parça");
+        var s2 = KayitKurali.Kaydedilecekler(new[] { a, b, c }, x => kayitli.Contains(x), d);
+        r.Dogru(s2.Liste.SequenceEqual(new[] { c, d }) && s2.SecimDahil && !s2.Yeniden, "kaydedilmemiş parça varken işaretli seçim de kaydedilir");
+        r.Esit(KayitKurali.DugmeYazisi(s2), "2 parçayı kaydet", "düğme: parça ve seçim");
+        var s3 = KayitKurali.Kaydedilecekler(new[] { a, b }, x => kayitli.Contains(x), d);
+        r.Dogru(s3.Liste.SequenceEqual(new[] { d }) && s3.SecimDahil, "parçaların hepsi kaydedilmişken yalnızca seçim");
+        r.Esit(KayitKurali.DugmeYazisi(s3), "Seçimi kaydet", "düğme: yalnızca seçim");
+        var s4 = KayitKurali.Kaydedilecekler(new[] { a, b }, x => kayitli.Contains(x), null);
+        r.Dogru(s4.Liste.SequenceEqual(new[] { a, b }) && s4.Yeniden, "kaydedilecek bir şey yoksa hepsi yeniden (önce sorulur)");
+        r.Esit(KayitKurali.DugmeYazisi(s4), "2 parçayı yeniden kaydet", "düğme: yeniden kaydet");
+        var s5 = KayitKurali.Kaydedilecekler(Array.Empty<string>(), _ => false, null);
+        r.Dogru(s5.Liste.Count == 0 && !s5.Yeniden, "parça ve seçim yoksa kaydedilecek bir şey yok");
+        r.Esit(KayitKurali.DugmeYazisi(s5), "Kaydet", "düğme: boş");
+        var dolu = Enumerable.Range(0, KayitKurali.EnCokParca).Select(i => "p" + i.ToString(CultureInfo.InvariantCulture)).ToList();
+        var s6 = KayitKurali.Kaydedilecekler(dolu, _ => false, d);
+        r.Dogru(!s6.SecimDahil && s6.Liste.Count == KayitKurali.EnCokParca, "99 parçada seçim eklenmez");
+
+        // Özet: doğrulanamayan parçanın dosyası durur, "kaydedilemedi" denmez.
+        var o1 = KayitKurali.Ozet(2, 1, 0);
+        r.Dogru(o1.Contains("1 parça doğrulanamadı") && o1.Contains("silinmedi") && !o1.Contains("kaydedilemedi"), "özet: doğrulanamayan \"kaydedilemedi\" sayılmıyor: " + o1);
+        var o2 = KayitKurali.Ozet(0, 0, 2);
+        r.Dogru(o2.StartsWith("2 parça kaydedilemedi", StringComparison.Ordinal), "özet: kaydedilemeyen: " + o2);
+
+        // Dosyadaki aralık: MKV'de önceki anahtar kareden başlar, sonda fazla kare.
+        var v = new Video { KapAdi = "matroska,webm", Tb = new ZamanTabani(1, 1000), IlkDamga = 0, SonDamga = 10000 };
+        var pl = new KesimPlani { BasDamga = 3300, BitDamga = 6000, GercekBas = 3000, SondaFazla = 2, BitisUs = 2_766_000 };
+        var (db, ds) = Kesim.DosyadakiAralik(v, pl);
+        r.Dogru(Math.Abs(db - 3.0) < 1e-9 && Math.Abs(ds - 6.066) < 1e-9 && Kesim.AralikFarkli(pl, 3300), "dosyadaki aralık: 3,000 → 6,066 (işaretlenen 3,300 → 6,000)");
+        var ayni = new KesimPlani { BasDamga = 3300, BitDamga = 6000, GercekBas = 3300, BitisUs = 2_700_000 };
+        r.Dogru(!Kesim.AralikFarkli(ayni, 3300), "dosyadaki aralık işaretlenenle aynıysa gösterilmez");
+    }
+
     private static void AyniPaketler(Rapor r)
     {
         Paket P(long pts, string o) => new(pts, pts, true, o.PadRight(32, '0'));
@@ -423,11 +484,11 @@ internal static class BirimDenetimleri
         var k = Path.Combine(Klasorler.Kok, "adlar-" + Guid.NewGuid().ToString("N").Substring(0, 8));
         Directory.CreateDirectory(k);
         var v = V(Path.Combine(k, "Çekim 1.mov"), "mov,mp4");
-        var ad1 = Cikti.Ad(v, k, 1, 1);
-        r.Esit(Path.GetFileName(ad1), "Çekim 1_kırp.mov", "tek parça adı");
+        var ad1 = Cikti.Ad(v, k, 1);
+        r.Esit(Path.GetFileName(ad1), "Çekim 1_kırp1.mov", "tek parçanın adında da numara var (sonra eklenen 2 olunca 1 eksik kalmasın)");
         File.WriteAllText(ad1, "x");
-        r.Esit(Path.GetFileName(Cikti.Ad(v, k, 1, 1)), "Çekim 1_kırp_2.mov", "var olanın üzerine yazılmıyor");
-        r.Esit(Path.GetFileName(Cikti.Ad(v, k, 2, 3)), "Çekim 1_kırp2.mov", "çok parça adı");
+        r.Esit(Path.GetFileName(Cikti.Ad(v, k, 1)), "Çekim 1_kırp1_2.mov", "var olanın üzerine yazılmıyor");
+        r.Esit(Path.GetFileName(Cikti.Ad(v, k, 2)), "Çekim 1_kırp2.mov", "parça numarası adda");
         var gecici = Cikti.GeciciAd(Path.Combine(k, "b.mov"));
         r.Dogru(Path.GetFileName(gecici).StartsWith("b.", StringComparison.Ordinal) && gecici.EndsWith(".part.mov", StringComparison.Ordinal), "yarım dosya adı");
         File.WriteAllText(gecici, "yarım");

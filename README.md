@@ -18,8 +18,11 @@ Videodan istediğin parçaları **kayıpsız** kesip ayrı dosyalar olarak kayde
 1. Videoyu pencereye sürükle (ya da "Video aç", Ctrl + O).
 2. Başlangıç karesine git, **Başlangıç** (I); bitiş karesine git, **Bitiş** (O). Bitiş karesi parçaya dahildir.
 3. **Parça ekle** (Enter). İstediğin kadar parça ekleyebilirsin; her biri ayrı dosya olur.
-4. **Kaydet** (Ctrl + S). Parçalar varsayılan olarak videonun yanına `ad_kırp1.mov`, `ad_kırp2.mov` … adıyla kaydedilir;
-   var olan dosyanın üzerine yazılmaz. Kaydettikten sonra yeni parça eklersen Kaydet yalnızca yenisini kaydeder.
+4. **Kaydet** (Ctrl + S). Parçalar varsayılan olarak videonun yanına `ad_kırp1.mov`, `ad_kırp2.mov` … adıyla kaydedilir (tek parça
+   da `ad_kırp1`); dosya adındaki numara listede görünen numaradır. Var olan dosyanın üzerine yazılmaz. Kaydettikten sonra yeni parça
+   eklersen Kaydet yalnızca yenisini kaydeder; işaretlediğin ama eklemediğin seçim de onunla kaydedilir. Hepsi kaydedilmişse
+   Ctrl + S bir şey kaydetmez; "yeniden kaydet" düğmesi önce sorar. Parça dosyada işaretlediğinden farklı bir yerden başlıyorsa
+   (önceki anahtar kare) listede yazar. Kayıt yeri "Değiştir" ile seçilir, "Videonun yanına kaydet" ile geri alınır.
 
 ## Teknik
 

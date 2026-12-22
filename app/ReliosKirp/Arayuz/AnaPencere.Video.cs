@@ -110,7 +110,7 @@ internal sealed partial class AnaPencere
             return false;
         }
 
-        if (_parcalar.Count > 0 && !HepsiKaydedildi && !Kutu.Sor(this, "Yeni video açılsın mı?", "İşaretlediğin parçalar kaydedilmedi; yeni video açılınca silinir.", "Yeni videoyu aç", "Vazgeç"))
+        if (KaybolacakIs() is string kaybolacak && !Kutu.Sor(this, "Yeni video açılsın mı?", kaybolacak + " Yeni video açılınca silinir.", "Yeni videoyu aç", "Vazgeç"))
         {
             return false;
         }
@@ -166,6 +166,7 @@ internal sealed partial class AnaPencere
         _parcalar.Clear();
         _kayitlar.Clear();
         _parcaNo.Clear();
+        _enBuyukNo = 0;
         _giris = null;
         _cikis = null;
         _konum = 0;
@@ -1052,7 +1053,9 @@ internal sealed partial class AnaPencere
             return;
         }
 
-        _cizelge.ParcalariAyarla(_parcalar.Select((p, i) => new ParcaGorunumu { Bas = v.Saniye(p.Bas), Bit = v.Saniye(p.Bit), No = i + 1 }).ToList());
+        // Numara, dosyanın adındaki numaradır (listede de aynısı).
+        var no = ParcaNumaralari();
+        _cizelge.ParcalariAyarla(_parcalar.Select((p, i) => new ParcaGorunumu { Bas = v.Saniye(p.Bas), Bit = v.Saniye(p.Bit), No = no[i] }).ToList());
     }
 
     private void ParcaListesiniYaz()
@@ -1067,6 +1070,7 @@ internal sealed partial class AnaPencere
             return;
         }
 
+        var numaralar = ParcaNumaralari();
         for (var i = 0; i < _parcalar.Count; i++)
         {
             var p = _parcalar[i];
@@ -1080,7 +1084,7 @@ internal sealed partial class AnaPencere
                 Margin = new Thickness(0, 1, 10, 0),
                 Child = new TextBlock
                 {
-                    Text = (i + 1).ToString(CultureInfo.InvariantCulture),
+                    Text = numaralar[i].ToString(CultureInfo.InvariantCulture),
                     FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = Parca.F("Vurgu"),
@@ -1169,7 +1173,7 @@ internal sealed partial class AnaPencere
 
         if (ctrl && tus == Key.S)
         {
-            _ = KaydetAsync();
+            _ = KaydetAsync(klavyeden: true);
             e.Handled = true;
             return;
         }

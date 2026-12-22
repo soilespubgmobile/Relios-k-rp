@@ -16,6 +16,36 @@ Kullanıcıyla her zaman Türkçe konuş. Kısa ve doğrudan ol. Depo herkese a�
 - 16 Aralık 18:26: "hata var mı kapsamlı incele". 21:00: "devam". 21:11: "yeni Claude'a geçeceğiz, GitHub bağlı olacak, en son kaldığımız
   yerden devam edelim, her şeyi bilsin": aşağıdaki DEVİR (21:20) bu istekle yazıldı ve yüklendi.
 
+## DEVİR (23 Aralık 2026, 02:15): Kırp 1.0.3, dal `surum-1.0.3`; önce bunu, sonra aşağıdaki 1.0.2'yi oku
+23 Aralık 01:16 kullanıcı: "Tekrardan bak gözünden kaçan mantıksız düzeltilmesi gereken bişey varmı". Davranış incelemesi (kod okuyarak)
+on madde verdi (kullanıcının gördüğü ortak listede 1, 2, 3, 5-11; 4 ve 12-19 Relios Ara'nın). 01:33: **"14 hariç hepsini düzelt"**
+(14 Ara'nın). Düzeltmeler 1.0.3 (1.0.2'nin exe'si kullanıcıya verilmişti); dal `surum-1.0.3` (surum-1.0.2'den). **main'e ve yayına
+dokunulmadı; kullanıcı onaylamadan dokunma.** "Zevk meselesi" listesi (Kutu'da Enter, boş liste yazısı, çizelgeye tıklayınca oynatma
+durması, Delete tuşu, çakışan parçalar, pencere boyutu) onaya dahil değil: dokunulmadı.
+- Kurallar pencereden ayrı: `Cekirdek/KayitKurali.cs` (`Numaralar`, `Kaydedilecekler`, `DugmeYazisi`, `Ozet`); birimde `KayitKurallari`.
+- **1 ve 5 (numara, dosya adı):** listede ve zaman çizelgesinde görünen numara dosya adındaki numaradır. Kaydedilmeye başlanan parçanın
+  numarası donar (`_parcaNo`); öbürleri verilmiş en büyük numaradan (`_enBuyukNo`, kaldırılan parçanınki de sayılır) sonra zaman
+  sırasıyla. Hiç kayıt yokken numara = sıra. Tek parça da numaralı: `ad_kırp1` (`Cikti.Ad(v, klasör, no)`; eskiden `ad_kırp`, sonra
+  eklenen `ad_kırp2` olunca 1 eksik kalıyordu). Yeniden kayıtta numara aynı, ad `_kırp1_2` (üzerine yazılmaz).
+- **2:** kaydedilmiş parça (`Kaydedildi` = doğrulandı) dosyası taşınsa da yeniden kaydedilmez (eski `KayitYerinde` `File.Exists`
+  istiyordu).
+- **3:** kaydedilmemiş parça varken işaretli seçim de kaydedilir (parça olarak eklenir; düğme "2 parçayı kaydet"). Kapatırken ve yeni
+  video açarken eklenmemiş seçim için de sorulur (`KaybolacakIs`).
+- **6:** hepsi kaydedilmişken Ctrl + S kaydetmez, durum satırında söyler (`KaydetAsync(klavyeden: true)`); "yeniden kaydet" düğmesi
+  önce sorar ("Parçalar zaten kaydedildi").
+- **7:** özet doğrulanamayanı ayrı yazar ("doğrulanamadı (dosyası silinmedi…)"); doğrulanırken hata da "doğrulanamadı" sayılır.
+- **8:** kayıt klasörü yoksa "Kayıt klasörü bulunamadı" (izin yoksa eskisi gibi); o an seçilen klasör yalnızca o kayıtta kullanılır
+  (eskiden kalıcı oluyordu). "Videonun yanına kaydet" düğmesi (seçili klasör varken görünür). "Değiştir" ile videonun klasörü seçilince
+  o klasör saklanır (eskiden gizlice "videonun yanına"ya dönülüyordu).
+- **9:** birden çok dosya bırakılınca ilki açılır, durum satırında söylenir (`DosyalariBirakAsync`).
+- **10:** kayıt sürerken "Video aç" kapalı, ipucu nedenini söyler.
+- **11:** parçanın dosyadaki aralığı işaretlenenden farklıysa (önceki anahtar kare, sonda fazla kare, içi yenilenen video) listede
+  ikinci satırın altında "Dosyada: … → …" (`Kesim.DosyadakiAralik`, `AralikFarkli`, `ParcaKaydi.Dosyada`).
+- **Denetimler:** birim 151 (Linux), kesim 556 (49 video; Linux), tip denetimi. Pencerede 5c-5g (numaralar 4,1,2,3 ve 4,1,2,5,3,6; Ctrl + S;
+  "yeniden kaydet" sorusu; olmayan klasör; videonun yanına; eklenmemiş seçimde soru; taşınan dosya; seçim parçayla), 6 (iki dosya
+  bırakma, MKV `_kırp1`, "Dosyada"), 9 ("Video aç" kayıt sürerken kapalı). **Pencere denetimleri yalnızca tip denetiminden geçti; GitHub
+  sonucu GÖRÜLMEDİ.** Kullanıcının sözü: "Githuba gönderince sonuçlara 24 saat sonra bakarsın": gönderince koşuyu bekleme, yoklama.
+
 ## DEVİR (22 Aralık 2026, 01:45): Kırp 1.0.2, dal `surum-1.0.2`; önce bunu, sonra aşağıdaki 18 Aralık'ı oku
 21 Aralık 00:48 kullanıcı: "kırpa da titizlikle incele kapsamlı bak". surum-1.0.1 (e6fced5) baştan sona okundu ve denendi: bozuk parça
 ya da veri kaybı yok; 11 kusur bulundu (8'i deneyle, 3'ü okuyarak), numaralı rapor verildi. 22 Aralık 00:56: **"Hepsini düzelt"**.

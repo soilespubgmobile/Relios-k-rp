@@ -252,6 +252,7 @@ internal static partial class Denetimler
 
         var dosyalar = Directory.GetFiles(cikis).Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).ToList();
         r.Dogru(dosyalar.SequenceEqual(new[] { "o_1080p60_kırp1.mov", "o_1080p60_kırp2.mov" }), "dosya adları: " + string.Join(", ", dosyalar));
+        r.Esit(string.Join(",", w.ListeNumaralari), "1,2", "listedeki numaralar dosya adlarındakiyle aynı");
         Resim(r, w, ekran, "05-kaydedildi");
 
         // 5b) Kayıttan sonra yeni parça: yalnızca o kaydedilir. Eskiden Kaydet öncekileri de ikinci kez kaydediyordu ("_kırp1_2"…).
@@ -279,17 +280,73 @@ internal static partial class Denetimler
         r.Dogru(dosyalar.SequenceEqual(new[] { "o_1080p60_kırp1.mov", "o_1080p60_kırp2.mov", "o_1080p60_kırp3.mov", "o_1080p60_kırp4.mov" }) && w.Parcalar.Count == 4,
             "yalnızca seçim kaydedildi (sıradaki numarayla): " + string.Join(", ", dosyalar));
         r.Esit(w.KaydetMetni, "4 parçayı yeniden kaydet", "hepsi kaydedilince Kaydet düğmesi");
+
+        // 5c) Numara = dosya adındaki numara: 0,5 sn'deki parça listenin başında ama dosyası _kırp4. Eskiden listede 1 yazıyordu.
+        r.Esit(string.Join(",", w.ListeNumaralari), "4,1,2,3", "kayıttan sonra öne eklenen parçanın listedeki numarası dosyasındaki (4)");
+
+        // 5d) Hepsi kaydedilmişken Ctrl + S hiçbir şey kaydetmiyor; düğme önce soruyor. Eskiden ikisi de sormadan kopyaları yazıyordu.
+        var sayi = Directory.GetFiles(cikis).Length;
+        r.Dogru(!await w.KaydetAsync(klavyeden: true) && Directory.GetFiles(cikis).Length == sayi && w.DurumMetni.Contains("hepsi kaydedildi"),
+            "hepsi kaydedilmişken Ctrl + S kopya yazmıyor (" + w.DurumMetni + ")");
+        Kutu.DenetimYaniti = false;
+        r.Dogru(!await w.KaydetAsync() && Kutu.SonKutu == "Parçalar zaten kaydedildi" && Directory.GetFiles(cikis).Length == sayi,
+            "\"yeniden kaydet\" önce soruyor; \"Vazgeç\" denince hiçbir şey yazılmıyor (" + (Kutu.SonKutu ?? "-") + ")");
+        Kutu.DenetimYaniti = true;
+
+        // 5e) Kayıt klasörü yoksa (çıkarılmış disk) bu söyleniyor; ayar değişmiyor. Videonun yanına dönüş düğmesi.
+        await w.GitAsync(7.5);
+        await w.GirisIsaretleAsync();
+        await w.GitAsync(7.9);
+        await w.CikisIsaretleAsync();
+        var yokKlasor = Path.Combine(cikis, "çıkarılan disk");
+        ayar.KayitYeri = yokKlasor;
+        r.Dogru(!await w.KaydetAsync() && Kutu.SonKutu == "Kayıt klasörü bulunamadı" && ayar.KayitYeri == yokKlasor && w.Giris is not null,
+            "kayıt klasörü yoksa \"bulunamadı\" deniyor, kayıt yeri ayarı değişmiyor (" + (Kutu.SonKutu ?? "-") + ")");
+        w.KayitYeriniSifirla();
+        r.Dogru(ayar.KayitYeri.Length == 0 && w.KayitYeriMetni == "Videonun yanına", "\"Videonun yanına kaydet\" düğmesi kayıt yerini sıfırlıyor (" + w.KayitYeriMetni + ")");
+        ayar.KayitYeri = cikis;
+
+        // 5f) Eklenmemiş seçim varken yeni video açılınca soruluyor (eskiden seçim sessizce kayboluyordu).
+        Kutu.DenetimYaniti = false;
+        r.Dogru(!await w.VideoAcAsync(Path.Combine(videolar, "d_h264_opus.mkv")) && Kutu.SonKutu == "Yeni video açılsın mı?" && w.Video is { } ac && ac.Yol == mov && w.Giris is not null,
+            "eklenmemiş seçim varken yeni video açılırken soruldu; \"Vazgeç\": video ve seçim yerinde (" + (Kutu.SonKutu ?? "-") + ")");
+        Kutu.DenetimYaniti = true;
+
+        // 5g) Kaydedilmemiş parça varken işaretli seçim de kaydediliyor (eskiden atlanıyordu). Kaydedilen bir dosya taşınmışsa o parça
+        // yeniden kaydedilmiyor (eskiden yeni parçayla birlikte bir kez daha kaydediliyordu).
+        await w.ParcaEkleAsync();
+        await w.GitAsync(9.2);
+        await w.GirisIsaretleAsync();
+        await w.GitAsync(9.6);
+        await w.CikisIsaretleAsync();
+        r.Esit(w.KaydetMetni, "2 parçayı kaydet", "kaydedilmemiş parça ve seçim varken Kaydet düğmesi");
+        var tasinan = Path.Combine(cikis, "taşınan");
+        Directory.CreateDirectory(tasinan);
+        File.Move(Path.Combine(cikis, "o_1080p60_kırp1.mov"), Path.Combine(tasinan, "o_1080p60_kırp1.mov"));
+        r.Dogru(await w.KaydetAsync(), "parça ve seçim kaydedildi: " + w.DurumMetni);
+        dosyalar = Directory.GetFiles(cikis).Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        r.Dogru(dosyalar.SequenceEqual(new[] { "o_1080p60_kırp2.mov", "o_1080p60_kırp3.mov", "o_1080p60_kırp4.mov", "o_1080p60_kırp5.mov", "o_1080p60_kırp6.mov" }),
+            "parça ve seçim kaydedildi (5, 6); taşınan _kırp1 yeniden kaydedilmedi: " + string.Join(", ", dosyalar));
+        r.Dogru(w.Parcalar.Count == 6 && w.Giris is null && w.Cikis is null, "seçim parça olarak eklendi, seçim temizlendi");
+        r.Esit(string.Join(",", w.ListeNumaralari), "4,1,2,5,3,6", "listedeki numaralar dosya adlarındakiyle aynı (zaman sırasıyla)");
+        r.Esit(w.KaydetMetni, "6 parçayı yeniden kaydet", "hepsi kaydedilince Kaydet düğmesi");
         Resim(r, w, ekran, "05b-yeniden");
 
         // 6) MKV: yalnızca seçim kaydediliyor (anahtar kareden başlar notu).
         var mkv = Path.Combine(videolar, "d_h264_opus.mkv");
-        r.Dogru(await w.VideoAcAsync(mkv), "MKV açıldı");
+
+        // Birden çok dosya bırakılınca ilki açılıyor ve bu söyleniyor (eskiden öbürleri sessizce bırakılıyordu).
+        r.Dogru(await w.DosyalariBirakAsync(new[] { mkv, mov }) && w.Video is { } mv && mv.Yol == mkv && w.DurumMetni.Contains("yalnızca ilki açıldı"),
+            "iki dosya bırakılınca ilki açıldı ve söylendi (" + w.DurumMetni + ")");
         await w.GitAsync(3.3);
         await w.GirisIsaretleAsync();
         await w.GitAsync(6.0);
         await w.CikisIsaretleAsync();
         r.Dogru(await w.KaydetAsync(), "MKV seçimi kaydedildi: " + w.DurumMetni);
-        r.Dogru(File.Exists(Path.Combine(cikis, "d_h264_opus_kırp.mkv")), "MKV çıktısı MKV olarak kaldı");
+        r.Dogru(File.Exists(Path.Combine(cikis, "d_h264_opus_kırp1.mkv")), "MKV çıktısı MKV olarak kaldı (tek parçanın adında da numara)");
+        var mkvKayit = w.Parcalar.Count == 1 && w.Kayitlar.TryGetValue(w.Parcalar[0], out var mk) ? mk : null;
+        r.Dogru(mkvKayit?.Dosyada is string dy && dy.StartsWith("Dosyada: ", StringComparison.Ordinal),
+            "MKV'de parçanın dosyada başladığı yer (önceki anahtar kare) listede yazıyor: " + (mkvKayit?.Dosyada ?? "-"));
         Resim(r, w, ekran, "06-mkv");
 
         // 7) Döndürülmüş dikey video ve değişken kare hızlı video.
@@ -402,9 +459,11 @@ internal static partial class Denetimler
         await w.GitAsync(v.Saniye(v.SonDamga));
         await w.ParcaEkleAsync();
         var kayit = w.KaydetAsync();
+        r.Dogru(w.Kaydediliyor && !w.AcDugmesiAcik, "kayıt sürerken \"Video aç\" düğmesi kapalı (eskiden açık görünüp hiçbir şey yapmıyordu)");
         await Task.Delay(30);
         w.KaydiDurdur();
         await kayit;
+        r.Dogru(w.AcDugmesiAcik, "kayıt bitince \"Video aç\" düğmesi açık");
         await Task.Delay(300);
         r.Dogru(Directory.GetFiles(cikis, "*.part*").Length == 0, "durdurunca yarım dosya kalmadı (" + w.DurumMetni + ")");
 
