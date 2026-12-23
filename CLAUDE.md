@@ -45,6 +45,10 @@ durması, Delete tuşu, çakışan parçalar, pencere boyutu) onaya dahil değil
   "yeniden kaydet" sorusu; olmayan klasör; videonun yanına; eklenmemiş seçimde soru; taşınan dosya; seçim parçayla), 6 (iki dosya
   bırakma, MKV `_kırp1`, "Dosyada"), 9 ("Video aç" kayıt sürerken kapalı). **Pencere denetimleri yalnızca tip denetiminden geçti; GitHub
   sonucu GÖRÜLMEDİ.** Kullanıcının sözü: "Githuba gönderince sonuçlara 24 saat sonra bakarsın": gönderince koşuyu bekleme, yoklama.
+- **Sonuç (23 Aralık 04:36): 42b2d94, CI 51190093366 iki Windows'ta yeşil** (koşu ~2 saat GitHub sırasında bekledi): birim 177 + 177, motor
+  50, kesim 556, pencere 107 (5c-5g, 6, 9'un hepsi), açılış tamam. Ekran `05b-yeniden` (numaralar 4,1,2,5,3,6, "Dosyada" satırları,
+  "Videonun yanına kaydet") ve `06-mkv` ("Dosyada: 0:02.000 → 0:06.033") düzgün. Exe 31.430.656 bayt, SHA-256
+  `1822de62ae99b07d203c75b663352fda956ca389846c569f8ea65a72dfb690fa`: kullanıcıya verildi. **main + yayın sorulmadı; onaysız yapma.**
 
 ## DEVİR (22 Aralık 2026, 01:45): Kırp 1.0.2, dal `surum-1.0.2`; önce bunu, sonra aşağıdaki 18 Aralık'ı oku
 21 Aralık 00:48 kullanıcı: "kırpa da titizlikle incele kapsamlı bak". surum-1.0.1 (e6fced5) baştan sona okundu ve denendi: bozuk parça
